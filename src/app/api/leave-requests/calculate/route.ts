@@ -3,26 +3,10 @@ import { prisma } from '@/lib/db';
 import { calculateLeaveDays } from '@/lib/calculation';
 import { getHolidayDatesSet } from '@/services/holiday.service';
 import { addDays, isSaturday, isSunday } from 'date-fns';
+import { scopedPermission, unitFilter } from '@/lib/admin-permissions';
 import { getSession } from '@/lib/auth';
 import { countRosterWorkDays, toWorkRoster, type WorkRoster } from '@/lib/roster';
 
-/**
- * Roster pemohon (karyawan SHIFT). `userId` di body hanya dipakai ADMIN
- * (mis. saat mengedit pengajuan orang lain); selain itu user yang login.
- */
-async function resolveRoster(bodyUserId: unknown): Promise<WorkRoster | null> {
-  const session = await getSession();
-  if (!session) return null;
-  const userId =
-    session.role === 'ADMIN' && typeof bodyUserId === 'string' && bodyUserId.length > 0
-      ? bodyUserId
-      : session.id;
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { workType: true, rosterPattern: true, rosterStartDate: true },
-  });
-  return toWorkRoster(user);
-}
 
 interface HolidayDetail {
   date: string;
@@ -80,7 +64,14 @@ export async function POST(request: Request) {
     const body = text && text.trim().length > 0 ? JSON.parse(text) : {};
     const { segments, leaveTypeIds, startDate, endDate, userId } = body;
 
-    const [holidayDatesSet, roster] = await Promise.all([getHolidayDatesSet(), resolveRoster(userId)]);
+    const session = await getSession();
+    if (!session) return NextResponse.json({ success: false }, { status: 401 });
+    const id = userId ?? session.id;
+    if (typeof id !== 'string' || (session.role === 'USER' ? id !== session.id : !scopedPermission(session, 'CUTI_VIEW'))) return NextResponse.json({ success: false }, { status: 403 });
+    const owner = await prisma.user.findFirst({ where: { id, deletedAt: null, ...(session.role === 'ADMIN' && id !== session.id ? unitFilter(session, 'CUTI_VIEW') : {}) }, select: { workType: true, rosterPattern: true, rosterStartDate: true } });
+    if (!owner) return NextResponse.json({ success: false }, { status: 404 });
+    const roster = toWorkRoster(owner);
+    const holidayDatesSet = await getHolidayDatesSet();
 
     // ============ Bentuk BARU: segments[] (multi rentang, jenis per rentang) ============
     if (Array.isArray(segments) && segments.length > 0) {

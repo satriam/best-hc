@@ -163,11 +163,11 @@ async function loadUploadTarget(
 /**
  * Satu-satunya pintu otorisasi upload dokumen.
  *
- * - ADMIN  → boleh untuk entity apa pun.
+ * - SUPERADMIN  → boleh untuk entity apa pun.
  * - USER   → hanya untuk entity miliknya sendiri (`ownerId === actor.id`).
  * - selain itu → 403.
  *
- * Entity yang sudah dihapus (`deletedAt` terisi) selalu 404, termasuk untuk ADMIN.
+ * Entity yang sudah dihapus (`deletedAt` terisi) selalu 404, termasuk untuk SUPERADMIN.
  */
 export async function assertCanUpload(
   entityType: SignedDocumentEntityType,
@@ -176,7 +176,7 @@ export async function assertCanUpload(
 ): Promise<EntityUploadContext> {
   const target = await loadUploadTarget(entityType, entityId);
 
-  if (actor.role === 'ADMIN') return target;
+  if (actor.role === 'SUPERADMIN') return target;
   if (target.ownerId === actor.id) return target;
 
   throw new ApiError('Anda hanya dapat mengunggah dokumen untuk pengajuan milik Anda.', 403);
@@ -201,7 +201,7 @@ export async function uploadSignedDocument(
 ): Promise<UploadSignedDocumentResult> {
   const { entityType, entityId, actor, bytes, mimeType } = input;
 
-  // Otorisasi dulu (ADMIN untuk entity apa pun, USER hanya miliknya sendiri),
+  // Otorisasi dulu (SUPERADMIN untuk entity apa pun, USER hanya miliknya sendiri),
   // sekaligus mengambil entity + nama file Drive → tidak ada round-trip tambahan.
   const { fileName } = await assertCanUpload(entityType, entityId, actor);
 
@@ -339,7 +339,7 @@ export async function deleteSignedDocument(
   docId: string,
   actor: SignedDocumentActor
 ): Promise<DeleteSignedDocumentResult> {
-  if (actor.role !== 'ADMIN') {
+  if (actor.role !== 'SUPERADMIN') {
     throw new ApiError('Hanya admin yang boleh menghapus dokumen', 403);
   }
 

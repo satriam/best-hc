@@ -19,6 +19,7 @@ interface LeaveTypeItem {
 
 export default function AdminLeaveTypesPage() {
   const [types, setTypes] = useState<LeaveTypeItem[]>([]);
+  const [canManage, setCanManage] = useState(false);
   const [loading, setLoading] = useState(true);
 
   const [isOpen, setIsOpen] = useState(false);
@@ -47,6 +48,7 @@ export default function AdminLeaveTypesPage() {
       const res = await fetch('/api/leave-types');
       const json = await res.json();
       if (json.success) {
+        setCanManage(json.canManage === true);
         setTypes(json.data);
       }
     } catch (err) {
@@ -149,7 +151,7 @@ export default function AdminLeaveTypesPage() {
             Pengaturan daftar jenis cuti, izin meninggalkan kerja, serta metode perhitungan harinya.
           </p>
         </div>
-        <Button onClick={openCreateModal} size="md">
+        <Button disabled={!canManage} onClick={openCreateModal} size="md">
           <Plus className="w-4 h-4" /> + Tambah Jenis Cuti
         </Button>
       </div>
@@ -211,14 +213,14 @@ export default function AdminLeaveTypesPage() {
                     <td className="px-6 py-4 text-center">
                       <div className="flex items-center justify-center gap-2">
                         <button
-                          onClick={() => openEditModal(t)}
+                          disabled={!canManage} onClick={() => openEditModal(t)}
                           className="p-1.5 rounded-lg text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 transition-colors"
                           title="Edit"
                         >
                           <Edit className="w-4 h-4" />
                         </button>
                         <button
-                          onClick={() => handleDelete(t.id, t.name)}
+                          disabled={!canManage} onClick={() => handleDelete(t.id, t.name)}
                           className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
                           title="Hapus"
                         >

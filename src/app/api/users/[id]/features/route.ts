@@ -1,28 +1,25 @@
-import { NextResponse } from 'next/server';
-import { z } from 'zod';
 import { getSession } from '@/lib/auth';
-import { FEATURE_KEYS } from '@/lib/features';
-import { setUserFeatures } from '@/services/feature.service';
+import { collapseGrants, validGrants } from '@/lib/features';
+import { z } from 'zod';
+import { prisma } from '@/lib/db';
+import { assertUnitAccess, loadUserAccess } from '@/services/user.service';
+import { ApiError } from '@/lib/api-error';
+import { userError } from '../../response';
 
-const bodySchema = z.object({
-  features: z.array(z.enum(FEATURE_KEYS as [string, ...string[]])),
-});
-
-/** PUT /api/users/:id/features — ADMIN mengatur fitur yang tampil untuk user. */
+const schema = z.object({ features: z.array(z.enum(validGrants)) });
 export async function PUT(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const session = await getSession();
-  if (!session) return NextResponse.json({ success: false, message: 'Unauthorized' }, { status: 401 });
-  if (session.role !== 'ADMIN') {
-    return NextResponse.json({ success: false, message: 'Forbidden' }, { status: 403 });
-  }
-
+  if (!session) return userError(401);
   try {
     const { id } = await params;
-    const { features } = bodySchema.parse(await request.json());
-    const data = await setUserFeatures(id, features);
-    return NextResponse.json({ success: true, message: 'Akses fitur disimpan', data });
-  } catch (e) {
-    const message = e instanceof Error && e.name !== 'ZodError' ? e.message : 'Data fitur tidak valid';
-    return NextResponse.json({ success: false, message }, { status: 400 });
-  }
+    const { features } = schema.parse(await request.json());
+    const data = await prisma.$transaction(async tx => {
+      const actor = await loadUserAccess(session.id, 'MASTER_UPDATE', tx);
+      const target = await tx.user.findFirst({ where: { id, role: 'USER', deletedAt: null }, select: { workUnit: true } });
+      if (!target) throw new ApiError('User tidak ditemukan', 404);
+      assertUnitAccess(actor, target.workUnit);
+      return tx.user.update({ where: { id }, data: { features: collapseGrants(features) }, select: { id: true, features: true } });
+    }, { isolationLevel: 'Serializable' });
+    return Response.json({ success: true, data });
+  } catch (error) { return userError(error); }
 }

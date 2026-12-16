@@ -1,4 +1,10 @@
 import { z } from 'zod';
+import { ADMIN_PERMISSIONS } from '@/lib/admin-permissions';
+
+const assignmentFields = {
+  satkerScope: z.array(z.string().min(1)).optional(),
+  adminPermissions: z.array(z.enum(ADMIN_PERMISSIONS)).optional(),
+};
 
 export const createUserSchema = z.object({
   nip: z.string().optional().nullable(),
@@ -7,7 +13,8 @@ export const createUserSchema = z.object({
   name: z.string().min(2, 'Nama minimal 2 karakter'),
   email: z.string().email('Email tidak valid'),
   password: z.string().min(6, 'Password minimal 6 karakter'),
-  role: z.enum(['USER', 'ADMIN']).default('USER'),
+  role: z.enum(['USER', 'ADMIN', 'SUPERADMIN']).default('USER'),
+  ...assignmentFields,
   gender: z.enum(['MALE', 'FEMALE']).default('MALE'),
   totalQuota: z.number().int().min(0, 'Kuota tidak boleh negatif').default(12),
   /** Tanggal masuk kerja, format YYYY-MM-DD. Kosong = tidak diisi. */
@@ -47,7 +54,8 @@ export const updateUserSchema = z.object({
   name: z.string().min(2, 'Nama minimal 2 karakter').optional(),
   email: z.string().email('Email tidak valid').optional(),
   password: z.string().min(6, 'Password minimal 6 karakter').optional().or(z.literal('')),
-  role: z.enum(['USER', 'ADMIN']).optional(),
+  role: z.enum(['USER', 'ADMIN', 'SUPERADMIN']).optional(),
+  ...assignmentFields,
   gender: z.enum(['MALE', 'FEMALE']).optional(),
   totalQuota: z.number().int().min(0, 'Kuota tidak boleh negatif').optional(),
   /** Tanggal masuk kerja, format YYYY-MM-DD. Kosong = tidak diisi. */

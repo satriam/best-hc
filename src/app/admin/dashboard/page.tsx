@@ -1,6 +1,8 @@
 import React from 'react';
 import Link from 'next/link';
+import { redirect } from 'next/navigation';
 import { getSession } from '@/lib/auth';
+import { adminHome } from '@/lib/admin-permissions';
 import { getDashboardStats, getLeaveRequests } from '@/services/leave.service';
 import { Card } from '@/components/ui/Card';
 import { StatusBadge } from '@/components/ui/Badge';
@@ -9,7 +11,13 @@ import { ArrowUpRight } from 'lucide-react';
 
 export default async function AdminDashboardPage() {
   const session = await getSession();
-  if (!session || session.role !== 'ADMIN') return null;
+  if (!session) redirect('/login');
+  if (session.role === 'ADMIN') {
+    const home = adminHome(session);
+    if (home !== '/admin/dashboard') redirect(home);
+    return <p>Belum ada modul yang dapat diakses.</p>;
+  }
+  if (session.role !== 'SUPERADMIN') redirect('/dashboard');
 
   // Statistik dan daftar pengajuan terbaru tidak saling bergantung → satu wave paralel.
   // `light` = kolom ringkas tanpa `segments`/`quotaInfo`, hanya 5 baris terbaru.

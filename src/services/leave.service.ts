@@ -1,3 +1,5 @@
+import { canSetLeaveStatus, leaveMutationScope } from '@/lib/cuti-access';
+import { type AdminActor, unitFilter } from '@/lib/admin-permissions';
 import { prisma } from '@/lib/db';
 import { LeaveStatus, QuotaHistoryType, CalculationType, Prisma } from '@prisma/client';
 import { calculateLeaveDays } from '@/lib/calculation';
@@ -405,13 +407,12 @@ export async function createLeaveRequest(userId: string, input: CreateLeaveReque
 
 export async function updateLeaveRequest(
   requestId: string,
-  userId: string,
-  isAdmin: boolean,
+  actor: AdminActor & { id: string },
   input: Partial<CreateLeaveRequestPayload>
 ) {
   return prisma.$transaction(async (tx) => {
     const existing = await tx.leaveRequest.findUnique({
-      where: { id: requestId },
+      where: { id: requestId, ...leaveMutationScope(actor) },
       include: {
         user: { include: { quota: true } },
         requestTypes: { include: { leaveType: true } },
@@ -425,10 +426,6 @@ export async function updateLeaveRequest(
 
     if (existing.status === LeaveStatus.DONE || existing.status === LeaveStatus.CANCELLED) {
       throw new Error('Pengajuan cuti yang telah berstatus DONE (Selesai) atau CANCELLED tidak dapat diubah lagi.');
-    }
-
-    if (!isAdmin && existing.userId !== userId) {
-      throw new Error('Anda tidak memiliki akses untuk mengubah pengajuan ini');
     }
 
     // --- Susun segment hasil edit -------------------------------------------------
@@ -662,11 +659,13 @@ export async function updateLeaveRequest(
 export async function updateLeaveStatus(
   requestId: string,
   newStatus: LeaveStatus,
-  adminNote?: string | null
+  adminNote: string | null | undefined,
+  actor: AdminActor & { id: string }
 ) {
+  if (!canSetLeaveStatus(actor, newStatus)) throw new Error('Forbidden');
   return prisma.$transaction(async (tx) => {
     const request = await tx.leaveRequest.findUnique({
-      where: { id: requestId },
+      where: { id: requestId, ...leaveMutationScope(actor) },
       include: {
         // Hanya `quota` yang dibutuhkan di sini. Jangan pakai `include` penuh: objek
         // `user` hasil early-return di bawah ikut dikirim ke klien, dan `include` penuh
@@ -893,10 +892,10 @@ export async function updateLeaveStatus(
   });
 }
 
-export async function deleteLeaveRequest(requestId: string, userId: string, isAdmin: boolean) {
+export async function deleteLeaveRequest(requestId: string, actor: AdminActor & { id: string }) {
   return prisma.$transaction(async (tx) => {
     const request = await tx.leaveRequest.findUnique({
-      where: { id: requestId },
+      where: { id: requestId, ...leaveMutationScope(actor, 'CUTI_DELETE') },
       include: {
         user: { include: { quota: true } },
         requestTypes: { include: { leaveType: true } },
@@ -906,10 +905,6 @@ export async function deleteLeaveRequest(requestId: string, userId: string, isAd
 
     if (!request || request.deletedAt) {
       throw new Error('Pengajuan cuti tidak ditemukan');
-    }
-
-    if (!isAdmin && request.userId !== userId) {
-      throw new Error('Anda tidak berhak menghapus pengajuan ini');
     }
 
     // Jika pengajuan APPROVED/DONE dihapus, kembalikan kuota PER JENIS CUTI
@@ -1321,16 +1316,20 @@ export async function attachQuotaInfo<T extends QuotaInfoRequest>(
 }
 
 export function getLeaveRequests(
-  options: LeaveFilterOptions & { light: true }
+  options: LeaveFilterOptions & { light: true },
+  actor?: AdminActor & { id?: string }
 ): Promise<LeaveRequestSummary[]>;
-export function getLeaveRequests(options?: LeaveFilterOptions): Promise<LeaveRequestWithQuotaInfo[]>;
+export function getLeaveRequests(options?: LeaveFilterOptions, actor?: AdminActor & { id?: string }): Promise<LeaveRequestWithQuotaInfo[]>;
 export async function getLeaveRequests(
-  options: LeaveFilterOptions = {}
+  options: LeaveFilterOptions = {},
+  actor?: AdminActor & { id?: string }
 ): Promise<LeaveRequestSummary[] | LeaveRequestWithQuotaInfo[]> {
   const whereClause: Prisma.LeaveRequestWhereInput = {
     deletedAt: null,
   };
 
+  // Admin melihat satkernya + pengajuannya sendiri.
+  if (actor?.role === 'ADMIN') whereClause.AND = { OR: [{ user: unitFilter(actor, 'CUTI_VIEW') }, ...(actor.id ? [{ userId: actor.id }] : [])] };
   if (options.userId) {
     whereClause.userId = options.userId;
   }
@@ -1455,9 +1454,9 @@ export async function getLeaveRequests(
   return attachEvidence(await attachQuotaInfo(requests));
 }
 
-export async function getLeaveRequestById(id: string) {
+export async function getLeaveRequestById(id: string, actor: AdminActor & { id: string }) {
   const request = await prisma.leaveRequest.findFirst({
-    where: { id, deletedAt: null },
+    where: { id, deletedAt: null, ...(actor.role === 'USER' ? { userId: actor.id } : { OR: [{ user: unitFilter(actor, 'CUTI_VIEW') }, { userId: actor.id }] }) },
     include: {
       user: {
         select: {

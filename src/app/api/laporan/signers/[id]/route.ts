@@ -25,7 +25,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     );
   }
 
-  if (!signer.isActive && session.role !== 'ADMIN') {
+  if (!signer.isActive && session.role !== 'SUPERADMIN') {
     return NextResponse.json({ success: false, message: 'Forbidden' }, { status: 403 });
   }
 
@@ -34,7 +34,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
 
 async function handleUpdate(request: Request, paramsPromise: Promise<{ id: string }>) {
   const session = await getSession();
-  if (!session || session.role !== 'ADMIN') {
+  if (!session || session.role !== 'SUPERADMIN') {
     return NextResponse.json({ success: false, message: 'Forbidden: Admin only' }, { status: 403 });
   }
 
@@ -67,10 +67,10 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   return handleUpdate(request, params);
 }
 
-/** DELETE /api/laporan/signers/:id — ADMIN only (hard delete). */
+/** DELETE /api/laporan/signers/:id — SUPERADMIN only (hard delete). */
 export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const session = await getSession();
-  if (!session || session.role !== 'ADMIN') {
+  if (!session || session.role !== 'SUPERADMIN') {
     return NextResponse.json({ success: false, message: 'Forbidden: Admin only' }, { status: 403 });
   }
 

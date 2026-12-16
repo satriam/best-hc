@@ -1,3 +1,4 @@
+import { type AdminActor, unitFilter } from '@/lib/admin-permissions';
 import { prisma } from '@/lib/db';
 import { LeaveStatus, Prisma, QuotaHistoryType } from '@prisma/client';
 import { currentPeriodYear, normalizeRule, periodRange, QuotaResetRule } from '@/lib/quota-period';
@@ -105,11 +106,13 @@ export interface QuotaListOptions {
 }
 
 export async function getAllUserQuotas(
+  actor: AdminActor,
   year: number = new Date().getFullYear(),
   options: QuotaListOptions = {}
 ) {
   const q = options.q?.trim();
   const userWhere: Prisma.UserWhereInput = {
+    ...unitFilter(actor, 'KUOTA_VIEW'),
     deletedAt: null,
     ...(q
       ? {
@@ -358,9 +361,9 @@ export async function resetUserQuotaForPeriod(userId: string, targetYear: number
 }
 
 /** Reset manual oleh admin: semua user, periode `targetYear` (sesuai tanggal reset masing-masing). */
-export async function resetAnnualQuotas(targetYear: number = new Date().getFullYear()) {
+export async function resetAnnualQuotas(actor: AdminActor, targetYear: number) {
   const annualTypeId = await getAnnualTypeId();
-  const users = await prisma.user.findMany({ where: { deletedAt: null }, select: resetUserSelect });
+  const users = await prisma.user.findMany({ where: { deletedAt: null, ...unitFilter(actor, 'KUOTA_UPDATE') }, select: resetUserSelect });
 
   const results = [];
   for (const user of users) {
@@ -509,11 +512,13 @@ async function writeQuotaChange(
  */
 export async function updateUserQuotaByMode(
   userId: string,
-  input: { mode: QuotaAdjustMode; value: number; year?: number; leaveTypeId?: string }
+  input: { mode: QuotaAdjustMode; value: number; year?: number; leaveTypeId?: string },
+  actor?: AdminActor
 ) {
   const year = input.year ?? new Date().getFullYear();
 
   return prisma.$transaction(async (tx) => {
+    if (actor && !await tx.user.findFirst({ where: { id: userId, deletedAt: null, ...unitFilter(actor, 'KUOTA_UPDATE') }, select: { id: true } })) throw new ApiError('User tidak ditemukan', 404);
     const leaveType = await resolveLeaveType(tx, input.leaveTypeId);
 
     await ensureUserLeaveQuotas(userId, year, tx);
@@ -595,7 +600,7 @@ export interface QuotaSyncRowError {
  * Baris yang nilainya sama dengan kondisi sekarang dilewati (tidak menulis
  * history ganda), sehingga operasi ini idempoten.
  */
-export async function syncUserQuotasBulk(input: {
+export async function syncUserQuotasBulk(actor: AdminActor, input: {
   mode: QuotaSyncMode;
   year?: number;
   rows: QuotaSyncRow[];
@@ -605,7 +610,7 @@ export async function syncUserQuotasBulk(input: {
   return prisma.$transaction(async (tx) => {
     const [users, leaveTypes] = await Promise.all([
       tx.user.findMany({
-        where: { deletedAt: null },
+        where: { deletedAt: null, ...unitFilter(actor, 'KUOTA_UPDATE') },
         select: { id: true, email: true },
       }),
       tx.leaveType.findMany({ select: { id: true, name: true } }),
@@ -670,6 +675,7 @@ export async function syncUserQuotasBulk(input: {
       resolved.push({ row: rowNo, user, leaveType, value: row.value });
     });
 
+    if (errors.length) throw new ApiError('Sinkronisasi dibatalkan: baris tidak valid.', 422, errors);
     const userIds = Array.from(new Set(resolved.map((item) => item.user.id)));
     const leaveTypeIds = Array.from(new Set(resolved.map((item) => item.leaveType.id)));
 
@@ -803,9 +809,9 @@ export async function updateUserQuota(userId: string, newTotalQuota: number) {
   return updateUserAnnualQuota(userId, new Date().getFullYear(), newTotalQuota);
 }
 
-export async function getQuotaHistories(userId?: string) {
+export async function getQuotaHistories(userId?: string, actor?: AdminActor) {
   return prisma.leaveQuotaHistory.findMany({
-    where: userId ? { userId } : undefined,
+    where: { userId, ...(actor && actor.role !== 'SUPERADMIN' ? { user: { deletedAt: null, ...unitFilter(actor, 'KUOTA_VIEW') } } : {}) },
     include: {
       user: {
         select: {

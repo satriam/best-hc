@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth';
+import { scopedPermission } from '@/lib/admin-permissions';
+import { canSetLeaveStatus, leaveMutationScope } from '@/lib/cuti-access';
 import { updateLeaveStatus } from '@/services/leave.service';
 import { prisma } from '@/lib/db';
 import { updateLeaveStatusSchema } from '@/schemas/leave.schema';
@@ -14,6 +16,7 @@ export async function PATCH(
     return NextResponse.json({ success: false, message: 'Unauthorized' }, { status: 401 });
   }
 
+  if (session.role === 'ADMIN' && !scopedPermission(session, 'CUTI_UPDATE')) return NextResponse.json({ success: false, message: 'Forbidden' }, { status: 403 });
   const { id } = await params;
 
   try {
@@ -21,12 +24,14 @@ export async function PATCH(
     const body = text && text.trim().length > 0 ? JSON.parse(text) : {};
     const validated = updateLeaveStatusSchema.parse(body);
 
-    // Undone (DONE → ON_PROGRESS, kuota dikembalikan) hanya untuk ADMIN.
+    if (!canSetLeaveStatus(session, validated.status)) return NextResponse.json({ success: false, message: 'Forbidden' }, { status: 403 });
+
+    // Undone (DONE → ON_PROGRESS, kuota dikembalikan) hanya untuk SUPERADMIN.
     const current = await prisma.leaveRequest.findUnique({
-      where: { id },
+      where: { id, ...leaveMutationScope(session) },
       select: { status: true, telegramMessageId: true },
     });
-    if (current?.status === 'DONE' && session.role !== 'ADMIN') {
+    if (current?.status === 'DONE' && session.role !== 'SUPERADMIN') {
       return NextResponse.json(
         { success: false, message: 'Hanya admin yang bisa meng-undone pengajuan DONE' },
         { status: 403 }
@@ -34,7 +39,7 @@ export async function PATCH(
     }
 
     // Allow status updates for all users
-    const updated = await updateLeaveStatus(id, validated.status, validated.adminNote);
+    const updated = await updateLeaveStatus(id, validated.status, validated.adminNote, session);
 
     // Pengajuan dibatalkan → hapus pesan notifikasi di channel Telegram.
     if (validated.status === 'CANCELLED' && current?.telegramMessageId) {

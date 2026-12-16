@@ -22,7 +22,7 @@ export async function GET(
   const { id } = await params;
 
   try {
-    const data = await getSpklById(id, { id: session.id, role: session.role });
+    const data = await getSpklById(id, session);
 
     if (!data) {
       return NextResponse.json({ success: false, message: 'SPKL tidak ditemukan' }, { status: 404 });
@@ -35,7 +35,7 @@ export async function GET(
   }
 }
 
-/** PATCH — edit SPKL (hanya DRAFT/ON_PROGRESS, pemilik atau ADMIN). */
+/** PATCH — edit SPKL (hanya DRAFT/ON_PROGRESS, pemilik atau SUPERADMIN). */
 export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
@@ -47,7 +47,7 @@ export async function PATCH(
 
   const { id } = await params;
   const { searchParams } = new URL(request.url);
-  const strict = searchParams.get('strict') === '1' && session.role === 'ADMIN';
+  const strict = searchParams.get('strict') === '1' && session.role === 'SUPERADMIN';
 
   try {
     const text = await request.text();
@@ -56,7 +56,7 @@ export async function PATCH(
 
     const { spkl, warnings } = await updateSpkl(
       id,
-      { id: session.id, role: session.role },
+      session,
       validated,
       { strict }
     );
@@ -73,7 +73,7 @@ export async function PATCH(
   }
 }
 
-/** DELETE — soft delete (`deletedAt`), hanya DRAFT & pemilik/ADMIN. */
+/** DELETE — soft delete (`deletedAt`), hanya DRAFT & pemilik/SUPERADMIN. */
 export async function DELETE(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
@@ -86,7 +86,7 @@ export async function DELETE(
   const { id } = await params;
 
   try {
-    await deleteSpkl(id, { id: session.id, role: session.role });
+    await deleteSpkl(id, session);
     return NextResponse.json({ success: true, message: 'SPKL berhasil dihapus' });
   } catch (error: unknown) {
     const { message } = normalizeError(error, 'Gagal menghapus SPKL');

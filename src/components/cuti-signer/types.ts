@@ -32,6 +32,8 @@ export interface CutiSigner {
   sortOrder: number;
   users: CutiSignerUserLink[];
   userIdList: string[];
+  /** false = baris master satker lain: admin hanya melihat, tidak bisa mengubah. */
+  canManage?: boolean;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -41,7 +43,7 @@ export interface CutiSignerUserOption {
   id: string;
   name: string;
   email: string;
-  role: 'ADMIN' | 'USER';
+  role: 'ADMIN' | 'SUPERADMIN' | 'USER';
   nip?: string | null;
   position?: string | null;
   workUnit?: string | null;

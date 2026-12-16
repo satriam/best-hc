@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/Button';
 import { StatusBadge } from '@/components/ui/Badge';
 import { formatDate } from '@/lib/utils';
 import { getUserFeatures } from '@/services/feature.service';
-import { FEATURES } from '@/lib/features';
+import { FEATURES, allowsAction } from '@/lib/features';
 import { prisma } from '@/lib/db';
 import { CalendarPlus, CalendarCheck, Clock, CheckCircle2, ArrowUpRight } from 'lucide-react';
 
@@ -16,7 +16,7 @@ export default async function UserDashboardPage() {
   if (!session) return null;
 
   const features = await getUserFeatures(session.id);
-  if (!features.includes('CUTI')) {
+  if (!features.includes('CUTI') || (session.role === 'USER' && !allowsAction(session.features ?? [], 'CUTI', 'READ'))) {
     const me = await prisma.user.findUnique({ where: { id: session.id }, select: { name: true } });
     const enabled = FEATURES.filter((f) => features.includes(f.key));
     return (
@@ -70,12 +70,12 @@ export default async function UserDashboardPage() {
             Ringkasan kuota cuti dan status pengajuan cuti Anda.
           </p>
         </div>
-        <Link href="/leave-requests/create">
+        {(session.role !== 'USER' || allowsAction(session.features ?? [], 'CUTI', 'CREATE')) && <Link href="/leave-requests/create">
           <Button size="lg" className="w-full md:w-auto shadow-md">
             <CalendarPlus className="w-4 h-4" />
             + Ajukan Cuti
           </Button>
-        </Link>
+        </Link>}
       </div>
 
       {/* 4 Summary Cards */}

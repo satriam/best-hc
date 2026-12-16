@@ -146,7 +146,7 @@ export default function AdminLeaveRequestsPage() {
           </p>
         </div>
         <div className="flex items-center gap-3">
-          <Link href="/leave-requests/create">
+          <Link href="/admin/leave-requests/create">
             <Button size="sm" className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold">
               <Plus className="w-4 h-4" /> Buat Pengajuan
             </Button>

@@ -13,6 +13,7 @@ datasource db {
 enum Role {
   USER
   ADMIN
+  SUPERADMIN
 }
 
 enum Gender {
@@ -79,6 +80,8 @@ model User {
   rosterPattern   String?
   /// Tanggal hari pertama pola roster (acuan perulangan).
   rosterStartDate DateTime?
+  satkerScope      String[]            @default([])
+  adminPermissions String[]            @default([])
   role            Role                @default(USER)
   gender          Gender              @default(MALE)
   createdAt       DateTime            @default(now())

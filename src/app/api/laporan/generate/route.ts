@@ -4,7 +4,7 @@ import { ApiError, normalizeError } from '@/lib/api-error';
 import { buildLaporanFileName } from '@/lib/laporan/format';
 import { normalizeLaporanPayload } from '@/lib/laporan/payload';
 import { DOCX_MIME, generateLaporan } from '@/services/laporan.service';
-import { featureForbidden } from '@/services/feature.service';
+import { laporanScope } from '@/services/laporan-scope';
 
 /**
  * POST /api/laporan/generate — body JSON payload resmi:
@@ -28,10 +28,9 @@ export async function POST(request: Request) {
     return NextResponse.json({ success: false, message: 'Unauthorized' }, { status: 401 });
   }
 
-  const denied = await featureForbidden(session, 'LAPORAN');
-  if (denied) return denied;
 
   try {
+    await laporanScope('LAPORAN_CREATE');
     const text = await request.text();
     const body = text && text.trim().length > 0 ? JSON.parse(text) : {};
     const payload = normalizeLaporanPayload(body);

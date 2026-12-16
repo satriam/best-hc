@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth';
+
 import {
   getLeaveRequestById,
   updateLeaveRequest,
@@ -26,20 +27,12 @@ export async function GET(
     );
   }
 
-  const leaveRequest = await getLeaveRequestById(id);
+  const leaveRequest = await getLeaveRequestById(id, session);
 
   if (!leaveRequest) {
     return NextResponse.json(
       { success: false, message: 'Pengajuan cuti tidak ditemukan dalam basis data' },
       { status: 404 }
-    );
-  }
-
-  // Authorization check: User can only see their own leave requests unless ADMIN
-  if (session.role !== 'ADMIN' && leaveRequest.userId !== session.id) {
-    return NextResponse.json(
-      { success: false, message: 'Anda tidak memiliki akses untuk melihat pengajuan cuti ini.' },
-      { status: 403 }
     );
   }
 
@@ -65,8 +58,7 @@ export async function PUT(
 
     const result = await updateLeaveRequest(
       id,
-      session.id,
-      session.role === 'ADMIN',
+      session,
       validated
     );
 
@@ -102,7 +94,7 @@ export async function DELETE(
 
   try {
     const existing = await prisma.leaveRequest.findUnique({ where: { id }, select: { telegramMessageId: true } });
-    await deleteLeaveRequest(id, session.id, session.role === 'ADMIN');
+    await deleteLeaveRequest(id, session);
     if (existing?.telegramMessageId) {
       await deleteTelegramMessage(existing.telegramMessageId);
     }

@@ -24,11 +24,14 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
+import { scopedPages, scopedPermission, type AdminActor } from '@/lib/admin-permissions';
+
 interface SidebarProps {
-  userRole?: 'ADMIN' | 'USER';
+  access?: AdminActor;
+  userRole?: 'ADMIN' | 'SUPERADMIN' | 'USER';
   userName?: string;
   userEmail?: string;
-  /** Fitur USER yang aktif (CUTI/SPKL/LAPORAN). Diabaikan untuk ADMIN. */
+  /** Fitur USER yang aktif (CUTI/SPKL/LAPORAN). Diabaikan untuk SUPERADMIN. */
   features?: string[];
   onLogout?: () => void;
   /** Drawer hanya aktif di bawah breakpoint md. */
@@ -37,6 +40,7 @@ interface SidebarProps {
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
+  access,
   userRole = 'USER',
   userName = 'User',
   userEmail = '',
@@ -103,7 +107,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         aria-label="Navigasi utama"
         className="hidden md:flex w-64 bg-slate-900 text-slate-300 flex-col h-screen sticky top-0 border-r border-slate-800 select-none z-30"
       >
-        <SidebarContent
+        <SidebarContent access={access}
           userRole={userRole}
           userName={userName}
           userEmail={userEmail}
@@ -129,7 +133,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             onKeyDown={handleTrapTab}
             className="fixed inset-y-0 left-0 z-50 w-64 max-w-[85vw] bg-slate-900 text-slate-300 flex flex-col h-full border-r border-slate-800 select-none shadow-2xl shadow-slate-950/50 animate-[drawer-in_200ms_ease-out]"
           >
-            <SidebarContent
+            <SidebarContent access={access}
               userRole={userRole}
               userName={userName}
               userEmail={userEmail}
@@ -156,7 +160,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
 };
 
 interface SidebarContentProps {
-  userRole: 'ADMIN' | 'USER';
+  access?: AdminActor;
+  userRole: 'ADMIN' | 'SUPERADMIN' | 'USER';
   userName: string;
   userEmail: string;
   features: string[];
@@ -167,6 +172,7 @@ interface SidebarContentProps {
 }
 
 const SidebarContent: React.FC<SidebarContentProps> = ({
+  access,
   userRole,
   userName,
   userEmail,
@@ -191,6 +197,8 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
 
   const isUser = userRole === 'USER';
   const can = (key: string) => features.includes(key);
+  const adminActor: AdminActor = access ?? { role: userRole };
+  const canAdmin = (key: Parameters<typeof scopedPermission>[1]) => scopedPermission(adminActor, key);
 
   return (
     <>
@@ -204,7 +212,7 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
             Best HCM
           </h1>
           <p className="text-[10px] uppercase font-semibold tracking-wider text-indigo-400">
-            {userRole === 'ADMIN' ? 'Admin Portal' : 'Employee Portal'}
+            {userRole === 'SUPERADMIN' ? 'Admin Portal' : 'Employee Portal'}
           </p>
         </div>
         {headerAction}
@@ -212,7 +220,20 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
 
       {/* Navigation List */}
       <nav className="flex-1 px-3 py-4 space-y-6 overflow-y-auto custom-scrollbar">
-        {isUser ? (
+        {userRole === 'ADMIN' ? (
+          Object.entries({
+            'Manajemen Cuti': ['CUTI_VIEW', 'KUOTA_VIEW'],
+            'Manajemen Lembur': ['SPKL_VIEW'],
+            Dokumen: ['LAPORAN_VIEW'],
+            Management: ['USER_VIEW', 'MASTER_VIEW', 'SIGNER_VIEW'],
+          }).map(([group, keys]) => {
+            const pages = scopedPages.filter(([, key]) => keys.includes(key) && canAdmin(key));
+            return pages.length > 0 && <div key={group} className="space-y-1">
+              <p className="px-3 text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-2">{group}</p>
+              {pages.map(([href, , label]) => <NavItem key={href} href={href} icon={<Layers className="w-4 h-4" />} label={label} active={pathname === href || pathname.startsWith(`${href}/`)} onNavigate={onNavigate} />)}
+            </div>;
+          })
+        ) : isUser ? (
           /* USER NAVIGATION */
           <div className="space-y-1">
             <p className="px-3 text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-2">
@@ -270,7 +291,7 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
             />
           </div>
         ) : (
-          /* ADMIN NAVIGATION */
+          /* SUPERADMIN NAVIGATION */
           <>
             <div className="space-y-1">
               <p className="px-3 text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-2">

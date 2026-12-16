@@ -43,6 +43,8 @@ export interface SpklSigner extends SpklSignerSummary {
   isActive: boolean;
   isDefault: boolean;
   sortOrder: number;
+  /** false = baris master satker lain: admin hanya melihat, tidak bisa mengubah. */
+  canManage?: boolean;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -112,7 +114,7 @@ export interface CurrentUser {
   id: string;
   name: string;
   email: string;
-  role: 'ADMIN' | 'USER';
+  role: 'ADMIN' | 'SUPERADMIN' | 'USER';
   nip?: string | null;
   position?: string | null;
   workUnit?: string | null;
@@ -123,7 +125,7 @@ export interface UserOption {
   id: string;
   name: string;
   email: string;
-  role: 'ADMIN' | 'USER';
+  role: 'ADMIN' | 'SUPERADMIN' | 'USER';
   /** Data tambahan dari GET /api/users — dipakai untuk mengisi form otomatis. */
   nip?: string | null;
   position?: string | null;

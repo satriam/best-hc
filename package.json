@@ -28,6 +28,7 @@
     "docx-preview": "0.4.1",
     "docxtemplater": "https://registry.npmjs.org/docxtemplater/-/docxtemplater-3.71.1.tgz",
     "docxtemplater-image-module-free": "https://registry.npmjs.org/docxtemplater-image-module-free/-/docxtemplater-image-module-free-1.1.1.tgz",
+    "exceljs": "^4.4.0",
     "jose": "^6.2.8",
     "lucide-react": "^1.31.0",
     "next": "16.3.0",

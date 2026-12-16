@@ -5,6 +5,90 @@ import { CreateUserInput, UpdateUserInput } from '@/schemas/user.schema';
 import { ensureUserLeaveQuotas } from '@/services/quota.service';
 import { currentPeriodYear, normalizeRule } from '@/lib/quota-period';
 import { isValidRosterPattern } from '@/lib/roster';
+import { ApiError } from '@/lib/api-error';
+import {
+  AdminActor,
+  AdminPermission,
+  canAccessUnit,
+  hasAdminPermission,
+} from '@/lib/admin-permissions';
+import { cleanPermissions, cleanScope, decideCreate, decideManage } from '@/lib/user-management';
+
+/**
+ * Aktor minimal untuk manajemen user: id + role selalu ada (dari sesi live),
+ * permission/scope dimuat dari DB pemanggil. `id` dipakai untuk cegah aksi ke diri sendiri.
+ */
+export type UserActor = AdminActor & { id: string };
+
+/** Guard: butuh role ADMIN/SUPERADMIN + permission tertentu (SUPERADMIN selalu lolos). */
+export function assertPermission(actor: UserActor, key: AdminPermission): void {
+  if (actor.role !== 'ADMIN' && actor.role !== 'SUPERADMIN') {
+    throw new ApiError('Forbidden', 403);
+  }
+  if (!hasAdminPermission(actor, key)) {
+    throw new ApiError(`Anda tidak punya izin ${key}`, 403);
+  }
+}
+
+/**
+ * Guard: aktor boleh menyentuh user dengan satker `unit` tertentu.
+ * ADMIN wajib punya scope yang cocok (case-insensitive); SUPERADMIN bebas.
+ */
+export function assertUnitAccess(actor: UserActor, unit: string | null | undefined): void {
+  if (actor.role === 'SUPERADMIN') return;
+  if (actor.role !== 'ADMIN' || !canAccessUnit(actor, unit)) {
+    throw new ApiError('User berada di luar satuan kerja Anda', 403);
+  }
+}
+
+/** Hitung jumlah SUPERADMIN aktif selain `excludeId` (untuk cegah kehilangan superadmin terakhir). */
+async function countOtherActiveSuperadmins(db: Prisma.TransactionClient, excludeId: string): Promise<number> {
+  return db.user.count({
+    where: { role: 'SUPERADMIN', deletedAt: null, id: { not: excludeId } },
+  });
+}
+
+/** SUPERADMIN-only: daftar unit kerja yang sudah ada (distinct) untuk dipilih sebagai scope. */
+export async function listWorkUnitOptions(db: Prisma.TransactionClient = prisma): Promise<string[]> {
+  const rows = await db.user.findMany({
+    where: { deletedAt: null, workUnit: { not: null } },
+    select: { workUnit: true },
+    distinct: ['workUnit'],
+  });
+  return cleanScope(rows.map((r) => r.workUnit ?? ''))
+    .sort((a, b) => a.localeCompare(b));
+}
+
+/** Pastikan semua unit di scope valid (persis salah satu unit yang ada). */
+async function assertUnitsExist(units: readonly string[], db: Prisma.TransactionClient): Promise<string[]> {
+  const clean = cleanScope(units);
+  if (clean.length === 0) return clean;
+  const existing = new Set((await listWorkUnitOptions(db)).map((u) => u.toUpperCase()));
+  const missing = clean.filter((u) => !existing.has(u.toUpperCase()));
+  if (missing.length > 0) {
+    throw new ApiError(`Satuan kerja tidak dikenal: ${missing.join(', ')}`, 422);
+  }
+  return clean;
+}
+
+/**
+ * Validasi penempatan admin pada target:
+ * - menurunkan SUPERADMIN terakhir dilarang;
+ * - ADMIN non-SUPERADMIN hanya boleh menyentuh USER;
+ * - ADMIN harus punya permission manajemen + scope ke satker target;
+ * - role/permission/scope HANYA boleh diubah SUPERADMIN (cegah eskalasi).
+ */
+async function assertManageable(
+  db: Prisma.TransactionClient,
+  actor: UserActor,
+  target: { id: string; role: string; workUnit: string | null },
+  changes: { role?: string; adminPermissions?: unknown; satkerScope?: unknown }
+): Promise<void> {
+  const demoting = target.role === 'SUPERADMIN' && changes.role !== undefined && changes.role !== target.role;
+  const others = demoting ? await countOtherActiveSuperadmins(db, target.id) : 1;
+  const deny = decideManage(actor, target, changes, others);
+  if (deny) throw new ApiError(deny, demoting && !others ? 422 : 403);
+}
 
 /**
  * Normalisasi setelan kerja. SHIFT wajib punya pola roster valid + tanggal mulai;
@@ -73,16 +157,50 @@ const publicUserWithQuotaSelect = {
   quota: true,
 } as const satisfies Prisma.UserSelect;
 
-export async function getAllUsers() {
+export async function loadUserAccess(id: string, key: AdminPermission, db: Prisma.TransactionClient = prisma) {
+  const actor = await db.user.findFirst({ where: { id, deletedAt: null }, select: { id: true, role: true, satkerScope: true, adminPermissions: true } });
+  if (!actor) throw new ApiError('Unauthorized', 401);
+  assertPermission(actor, key);
+  if (actor.role === 'ADMIN' && !cleanScope(actor.satkerScope).length) throw new ApiError('Satker belum ditetapkan', 403);
+  return actor;
+}
+
+async function scopedWhere(actor: UserActor, db: Prisma.TransactionClient = prisma): Promise<Prisma.UserWhereInput> {
+  if (actor.role === 'SUPERADMIN') return { deletedAt: null };
+  const units = await db.user.findMany({ where: { deletedAt: null, role: 'USER' }, distinct: ['workUnit'], select: { workUnit: true } });
+  return { deletedAt: null, role: 'USER', workUnit: { in: units.flatMap(({ workUnit }) => workUnit && canAccessUnit(actor, workUnit) ? [workUnit] : []) } };
+}
+
+export async function getAllUsers(actor: UserActor, params: URLSearchParams) {
+  assertPermission(actor, 'USER_VIEW');
+  const scope = await scopedWhere(actor);
+  const requested = Number(params.get('page') ?? 1);
+  const role = params.get('role');
+  const unit = params.get('unit')?.trim();
+  const q = params.get('q')?.trim();
+  if (!Number.isSafeInteger(requested) || requested < 1 || (q?.length ?? 0) > 200 || (unit?.length ?? 0) > 500) throw new ApiError('Filter tidak valid', 400);
+  const filters: Prisma.UserWhereInput = {};
+  if (role) {
+    if (role !== 'USER' && role !== 'ADMIN' && role !== 'SUPERADMIN') throw new ApiError('Peran tidak valid', 400);
+    filters.role = role;
+  }
+  if (unit) filters.workUnit = { equals: unit, mode: 'insensitive' };
+  if (q) {
+    const match = { contains: q.replace(/[\\%_]/g, '\\$&'), mode: 'insensitive' as const };
+    filters.OR = [{ name: match }, { email: match }, { nip: match }, { position: match }];
+  }
+  const where = { AND: [scope, filters] };
+  const total = await prisma.user.count({ where });
+  const take = 25;
+  const pages = Math.max(1, Math.ceil(total / take));
+  const page = Math.min(requested, pages);
   const users = await prisma.user.findMany({
-    where: { deletedAt: null },
-    include: {
-      quota: true,
-    },
-    orderBy: { createdAt: 'desc' },
+    where, take, skip: (page - 1) * take,
+    select: { ...publicUserWithQuotaSelect, satkerScope: true, adminPermissions: true },
+    orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
   });
 
-  return users.map((u) => ({
+  const data = users.map((u) => ({
     id: u.id,
     nip: u.nip || '-',
     position: u.position || '-',
@@ -90,6 +208,7 @@ export async function getAllUsers() {
     name: u.name,
     email: u.email,
     role: u.role,
+    ...(actor.role === 'SUPERADMIN' && { satkerScope: u.satkerScope, adminPermissions: u.adminPermissions }),
     gender: u.gender,
     joinDate: toDateOnly(u.joinDate),
     quotaResetMonth: u.quotaResetMonth,
@@ -102,11 +221,13 @@ export async function getAllUsers() {
     remainingQuota: (u.quota?.totalQuota ?? 12) - (u.quota?.usedQuota ?? 0),
     createdAt: u.createdAt,
   }));
+  return { data, pagination: { page, pages, total } };
 }
 
-export async function getUserById(id: string) {
+export async function getUserById(id: string, actor?: UserActor) {
+  if (actor) assertPermission(actor, 'USER_VIEW');
   const user = await prisma.user.findFirst({
-    where: { id, deletedAt: null },
+    where: { ...(actor ? await scopedWhere(actor) : { deletedAt: null }), id },
     include: { quota: true },
   });
 
@@ -141,9 +262,10 @@ export async function getUserById(id: string) {
  * SENGAJA hanya mengembalikan kolom yang dibutuhkan form: `id`, `name`, `nip`,
  * `position`, `workUnit`. Tidak ada `email`, `role`, apalagi `password`.
  */
-export async function getUserOptions() {
+export async function getUserOptions(actor: UserActor) {
+  const access = actor.role === 'USER' ? null : await loadUserAccess(actor.id, 'USER_VIEW');
   const users = await prisma.user.findMany({
-    where: { deletedAt: null },
+    where: access ? await scopedWhere(access) : { deletedAt: null },
     select: { id: true, name: true, nip: true, position: true, workUnit: true },
     orderBy: { name: 'asc' },
   });
@@ -157,13 +279,56 @@ export async function getUserOptions() {
   }));
 }
 
-export async function createUser(input: CreateUserInput) {
-  const existing = await prisma.user.findUnique({
-    where: { email: input.email },
-  });
+/** Buang kosong & duplikat (beda huruf besar/spasi dianggap sama), urut abjad. */
+export function uniqueSorted(values: (string | null | undefined)[]) {
+  const seen = new Map<string, string>();
+  for (const value of values) {
+    const text = value?.trim().replace(/\s+/g, ' ');
+    if (text && !seen.has(text.toLowerCase())) seen.set(text.toLowerCase(), text);
+  }
+  return [...seen.values()].sort((a, b) => a.localeCompare(b));
+}
+
+/** Sumber sheet Master template impor: semua satker & jabatan yang pernah dipakai di aplikasi. */
+export async function importMasterLists() {
+  const notDeleted = { deletedAt: null };
+  const [users, cuti, spkl, laporan, spkls, items] = await Promise.all([
+    prisma.user.findMany({ where: notDeleted, select: { workUnit: true, position: true }, distinct: ['workUnit', 'position'] }),
+    prisma.cutiSigner.findMany({ select: { workUnit: true, position: true }, distinct: ['workUnit', 'position'] }),
+    prisma.spklSigner.findMany({ select: { workUnit: true, position: true }, distinct: ['workUnit', 'position'] }),
+    prisma.laporanSigner.findMany({ select: { position: true }, distinct: ['position'] }),
+    prisma.spkl.findMany({ select: { workUnit: true }, distinct: ['workUnit'] }),
+    prisma.spklItem.findMany({ select: { workerPosition: true }, distinct: ['workerPosition'] }),
+  ]);
+  return {
+    units: uniqueSorted([...users, ...cuti, ...spkl, ...spkls].map(row => row.workUnit)),
+    positions: uniqueSorted([...users, ...cuti, ...spkl, ...laporan].map(row => row.position).concat(items.map(row => row.workerPosition))),
+  };
+}
+
+export async function importReferences(actor: UserActor) {
+  assertPermission(actor, 'USER_CREATE');
+  return prisma.user.findMany({ where: { ...await scopedWhere(actor), role: 'USER' }, select: { email: true, nip: true, workUnit: true, position: true } });
+}
+
+export async function createUser(actorId: string, input: CreateUserInput, importing = false) {
+  return prisma.$transaction(async (tx) => {
+  const actor = await loadUserAccess(actorId, 'USER_CREATE', tx);
+  const role = input.role ?? 'USER';
+  const deny = decideCreate(actor, { ...input, role });
+  if (deny) throw new ApiError(deny, 403);
+  const assignment = {
+    satkerScope: actor.role === 'SUPERADMIN' ? await assertUnitsExist(input.satkerScope ?? [], tx) : [],
+    adminPermissions: actor.role === 'SUPERADMIN' ? cleanPermissions(input.adminPermissions) : [],
+  };
+
+  const existing = await tx.user.findFirst({ where: importing ? { OR: [
+    { email: { equals: input.email, mode: 'insensitive' } },
+    ...(input.nip ? [{ nip: { equals: input.nip, mode: 'insensitive' as const } }] : []),
+  ] } : { email: input.email, deletedAt: null } });
 
   if (existing) {
-    throw new Error('Email sudah terdaftar');
+    throw new ApiError('Email sudah terdaftar', 422);
   }
 
   const hashedPassword = await bcrypt.hash(input.password, 10);
@@ -171,7 +336,6 @@ export async function createUser(input: CreateUserInput) {
   const periodYear = currentPeriodYear(rule);
   const work = resolveWorkSettings(input) ?? { workType: 'NON_SHIFT' as const, rosterPattern: null, rosterStartDate: null };
 
-  return prisma.$transaction(async (tx) => {
     const newUser = await tx.user.create({
       data: {
         nip: input.nip || null,
@@ -180,7 +344,8 @@ export async function createUser(input: CreateUserInput) {
         name: input.name,
         email: input.email,
         password: hashedPassword,
-        role: input.role,
+        role,
+        ...assignment,
         gender: input.gender,
         joinDate: input.joinDate ? new Date(input.joinDate) : null,
         quotaResetMonth: rule.resetMonth,
@@ -211,16 +376,20 @@ export async function createUser(input: CreateUserInput) {
     await ensureUserLeaveQuotas(newUser.id, periodYear, tx);
 
     return newUser;
-  });
+  }, { isolationLevel: 'Serializable' });
 }
 
-export async function updateUser(id: string, input: UpdateUserInput) {
-  const user = await prisma.user.findFirst({
-    where: { id, deletedAt: null },
+export async function updateUser(actorId: string, id: string, input: UpdateUserInput) {
+  return prisma.$transaction(async (tx) => {
+  const actor = await loadUserAccess(actorId, 'USER_UPDATE', tx);
+  const user = await tx.user.findFirst({
+    where: { ...await scopedWhere(actor, tx), id },
     include: { quota: true },
   });
 
-  if (!user) throw new Error('User tidak ditemukan');
+  if (!user) throw new ApiError('User tidak ditemukan', 404);
+  await assertManageable(tx, actor, user, input);
+  if (actor.role === 'ADMIN' && input.workUnit !== undefined && input.workUnit !== user.workUnit) throw new ApiError('Transfer satker tidak diizinkan', 403);
 
   if (input.email && input.email !== user.email) {
     const existing = await prisma.user.findUnique({ where: { email: input.email } });
@@ -228,6 +397,13 @@ export async function updateUser(id: string, input: UpdateUserInput) {
   }
 
   const dataToUpdate: Prisma.UserUpdateInput = {};
+  if ((input.role ?? user.role) !== 'ADMIN') {
+    if (input.satkerScope || input.adminPermissions) throw new ApiError('Penugasan hanya untuk ADMIN', 422);
+    if (user.role === 'ADMIN') Object.assign(dataToUpdate, { satkerScope: [], adminPermissions: [] });
+  } else {
+    if (input.satkerScope) dataToUpdate.satkerScope = await assertUnitsExist(input.satkerScope, tx);
+    if (input.adminPermissions) dataToUpdate.adminPermissions = cleanPermissions(input.adminPermissions);
+  }
   if (input.nip !== undefined) dataToUpdate.nip = input.nip || null;
   if (input.position !== undefined) dataToUpdate.position = input.position?.trim() || null;
   if (input.workUnit !== undefined) dataToUpdate.workUnit = input.workUnit || null;
@@ -258,7 +434,6 @@ export async function updateUser(id: string, input: UpdateUserInput) {
     dataToUpdate.lastQuotaResetYear = currentPeriodYear(newRule);
   }
 
-  return prisma.$transaction(async (tx) => {
     const updated = await tx.user.update({
       where: { id },
       data: dataToUpdate,
@@ -305,17 +480,15 @@ export async function updateUser(id: string, input: UpdateUserInput) {
     }
 
     return updated;
-  });
+  }, { isolationLevel: 'Serializable' });
 }
 
-export async function deleteUser(id: string) {
-  const existing = await prisma.user.findUnique({ where: { id } });
-  if (!existing) {
-    throw new Error('User tidak ditemukan atau sudah dihapus');
-  }
-
-  return prisma.user.delete({
-    where: { id },
-    select: publicUserSelect,
-  });
+export async function deleteUser(actorId: string, id: string) {
+  return prisma.$transaction(async tx => {
+    const actor = await loadUserAccess(actorId, 'USER_DELETE', tx);
+    const target = await tx.user.findFirst({ where: { ...await scopedWhere(actor, tx), id }, select: { role: true } });
+    if (!target) throw new ApiError('User tidak ditemukan', 404);
+    if (target.role === 'SUPERADMIN' && !await countOtherActiveSuperadmins(tx, id)) throw new ApiError('Minimal satu SUPERADMIN harus tetap ada', 422);
+    await tx.user.delete({ where: { id } });
+  }, { isolationLevel: 'Serializable' });
 }

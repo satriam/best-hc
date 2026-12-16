@@ -45,7 +45,7 @@ export default function EditLeaveRequestPage({
   const [loadingForm, setLoadingForm] = useState(true);
   const [userRemainingQuota, setUserRemainingQuota] = useState<number | null>(null);
   const [userGender, setUserGender] = useState<'MALE' | 'FEMALE'>('MALE');
-  const [currentUserRole, setCurrentUserRole] = useState<'USER' | 'ADMIN'>('USER');
+  const [currentUserRole, setCurrentUserRole] = useState<'USER' | 'ADMIN' | 'SUPERADMIN'>('USER');
   const [showMaleWarningModal, setShowMaleWarningModal] = useState(false);
   const [allHolidays, setAllHolidays] = useState<HolidayDetail[]>([]);
   const [userBookedDates, setUserBookedDates] = useState<BookedDateDetail[]>([]);
@@ -275,7 +275,7 @@ export default function EditLeaveRequestPage({
         throw new Error(json.message || 'Gagal memperbarui pengajuan cuti');
       }
 
-      const redirectPath = currentUserRole === 'ADMIN' ? `/admin/leave-requests/${requestId}` : `/leave-requests/${requestId}`;
+      const redirectPath = currentUserRole !== 'USER' ? `/admin/leave-requests/${requestId}` : `/leave-requests/${requestId}`;
       router.push(redirectPath);
       router.refresh();
     } catch (err: any) {
@@ -295,7 +295,7 @@ export default function EditLeaveRequestPage({
     return type.daysDescription || (type.defaultDays ? `${type.defaultDays} Hari` : 'Sesuai Ketentuan');
   };
 
-  const backUrl = currentUserRole === 'ADMIN' ? `/admin/leave-requests/${requestId}` : `/leave-requests/${requestId}`;
+  const backUrl = currentUserRole !== 'USER' ? `/admin/leave-requests/${requestId}` : `/leave-requests/${requestId}`;
 
   if (loadingForm) {
     return (

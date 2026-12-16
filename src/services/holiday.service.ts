@@ -1,19 +1,7 @@
 import { prisma } from '@/lib/db';
 
 export async function getAllHolidays() {
-  const holidays = await prisma.nationalHoliday.findMany({
-    orderBy: { date: 'asc' },
-  });
-
-  // Auto-sync from upset.dev API if database table is empty
-  if (holidays.length === 0) {
-    await syncHolidaysFromApi();
-    return prisma.nationalHoliday.findMany({
-      orderBy: { date: 'asc' },
-    });
-  }
-
-  return holidays;
+  return prisma.nationalHoliday.findMany({ orderBy: { date: 'asc' } });
 }
 
 export async function syncHolidaysFromApi(

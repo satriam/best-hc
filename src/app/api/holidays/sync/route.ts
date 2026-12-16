@@ -4,7 +4,7 @@ import { syncHolidaysFromApi } from '@/services/holiday.service';
 
 export async function POST(request: Request) {
   const session = await getSession();
-  if (!session || session.role !== 'ADMIN') {
+  if (!session || session.role !== 'SUPERADMIN') {
     return NextResponse.json({ success: false, message: 'Forbidden' }, { status: 403 });
   }
 

@@ -8,6 +8,8 @@
 
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { prisma } from '@/lib/db';
+import { laporanScope } from '@/services/laporan-scope';
 
 const UPLOAD_DIR = path.join(process.cwd(), 'uploads', 'laporan');
 
@@ -25,8 +27,10 @@ export async function saveLaporanDocx(id: string, buffer: Buffer): Promise<strin
   return target;
 }
 
-/** Baca berkas .docx terakhir (null bila belum pernah dibuat). */
+/** Baca berkas .docx terakhir (null bila belum pernah dibuat). Fail-closed: id di luar scope ditolak. */
 export async function readLaporanDocx(id: string): Promise<Buffer | null> {
+  const owned = await prisma.laporanBulanan.findFirst({ where: { id, ...await laporanScope() }, select: { id: true } });
+  if (!owned) return null;
   try {
     return await readFile(laporanDocxPath(id));
   } catch {

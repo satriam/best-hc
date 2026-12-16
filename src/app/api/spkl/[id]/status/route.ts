@@ -30,7 +30,7 @@ export async function PATCH(
     const validated = updateSpklStatusSchema.parse(body);
 
     const existing = await prisma.spkl.findUnique({ where: { id }, select: { telegramMessageId: true } });
-    const data = await updateSpklStatus(id, { id: session.id, role: session.role }, validated);
+    const data = await updateSpklStatus(id, session, validated);
 
     // SPKL dibatalkan → hapus pesan notifikasi di channel Telegram.
     if (validated.status === 'CANCELLED' && existing?.telegramMessageId) {

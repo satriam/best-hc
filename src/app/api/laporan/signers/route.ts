@@ -27,7 +27,7 @@ export async function GET(request: Request) {
   const role = parseRole(searchParams.get('role'));
   const activeOnly = searchParams.get('active') === '0' ? false : true;
 
-  if (!activeOnly && session.role !== 'ADMIN') {
+  if (!activeOnly && session.role !== 'SUPERADMIN') {
     return NextResponse.json({ success: false, message: 'Forbidden: Admin only' }, { status: 403 });
   }
 
@@ -35,10 +35,10 @@ export async function GET(request: Request) {
   return NextResponse.json({ success: true, data });
 }
 
-/** POST /api/laporan/signers — ADMIN only. */
+/** POST /api/laporan/signers — SUPERADMIN only. */
 export async function POST(request: Request) {
   const session = await getSession();
-  if (!session || session.role !== 'ADMIN') {
+  if (!session || session.role !== 'SUPERADMIN') {
     return NextResponse.json({ success: false, message: 'Forbidden: Admin only' }, { status: 403 });
   }
 

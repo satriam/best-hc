@@ -9,7 +9,7 @@ export async function POST(
   const { userId } = await params;
 
   const admin = await getAdminSession();
-  if (!admin || admin.role !== 'ADMIN') {
+  if (!admin || admin.role !== 'SUPERADMIN') {
     return NextResponse.json({ success: false, message: 'Tidak diizinkan' }, { status: 403 });
   }
 
@@ -39,6 +39,6 @@ export async function POST(
   return NextResponse.json({
     success: true,
     message: `Masuk sebagai ${target.name}`,
-    data: { redirectTo: target.role === 'ADMIN' ? '/admin/dashboard' : '/dashboard' },
+    data: { redirectTo: target.role === 'SUPERADMIN' ? '/admin/dashboard' : '/dashboard' },
   });
 }

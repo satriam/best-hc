@@ -132,7 +132,7 @@ export default function LeaveRequestDetailPage({
   const [requestDetail, setRequestDetail] = useState<LeaveRequestDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [currentUserRole, setCurrentUserRole] = useState<'USER' | 'ADMIN'>('USER');
+  const [currentUserRole, setCurrentUserRole] = useState<'USER' | 'ADMIN' | 'SUPERADMIN'>('USER');
   /** Id user login — dipakai untuk mengecek kepemilikan pengajuan (upload dokumen). */
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
 
@@ -140,16 +140,17 @@ export default function LeaveRequestDetailPage({
    * Master penanda tangan cuti (GET /api/cuti-signers?active=1).
    * Dipakai pada blok tanda tangan Mengetahui & Menyetujui di template cetak.
    */
+  const [printSigner, setPrintSigner] = useState({ KNOWING: '', APPROVER: '' });
   const [cutiSigners, setCutiSigners] = useState<
     Array<{
+      id: string;
       role: 'KNOWING' | 'APPROVER';
       name: string;
       nip: string | null;
       position: string | null;
       isDefault: boolean;
       sortOrder: number;
-      /** User yang terhubung ke penanda tangan ini. */
-      userIdList: string[];
+      preferred: boolean;
     }>
   >([]);
 
@@ -188,7 +189,7 @@ export default function LeaveRequestDetailPage({
         fetch('/api/auth/me'),
         fetch('/api/holidays'),
         fetch('/api/leave-requests'),
-        fetch('/api/cuti-signers?active=1'),
+        fetch(`/api/cuti-signers?picker=document&requestId=${encodeURIComponent(requestId)}`),
       ]);
 
       const jsonReq = await safeParseJson(resReq);
@@ -210,7 +211,7 @@ export default function LeaveRequestDetailPage({
       if (ownerId) {
         try {
           const jsonQuotas = await safeParseJson(
-            await fetch(`/api/quotas/${ownerId}?year=${requestYear}`)
+            await fetch(`/api/leave-requests/options?userId=${encodeURIComponent(ownerId)}&year=${requestYear}`)
           );
           if (jsonQuotas.success && Array.isArray(jsonQuotas.data)) {
             const map: Record<
@@ -253,21 +254,23 @@ export default function LeaveRequestDetailPage({
                 signer.role === 'KNOWING' || signer.role === 'APPROVER'
             )
             .map((signer: {
+              id: string;
               role: 'KNOWING' | 'APPROVER';
               name: string;
               nip?: string | null;
               position?: string | null;
               isDefault?: boolean;
               sortOrder?: number;
-              userIdList?: string[];
+              preferred: boolean;
             }) => ({
+              id: signer.id,
               role: signer.role,
               name: signer.name,
               nip: signer.nip ?? null,
               position: signer.position ?? null,
               isDefault: signer.isDefault ?? false,
               sortOrder: signer.sortOrder ?? 0,
-              userIdList: Array.isArray(signer.userIdList) ? signer.userIdList : [],
+              preferred: signer.preferred,
             }))
         );
       }
@@ -419,11 +422,11 @@ export default function LeaveRequestDetailPage({
 
   const startDateStr = requestDetail.startDate.split('T')[0];
   const endDateStr = requestDetail.endDate.split('T')[0];
-  // Dokumen tanda tangan: ADMIN boleh upload ke pengajuan siapa pun, USER hanya
-  // ke pengajuan miliknya; hapus dokumen tetap ADMIN saja (aturan backend sama).
+  // Dokumen tanda tangan: SUPERADMIN boleh upload ke pengajuan siapa pun, USER hanya
+  // ke pengajuan miliknya; hapus dokumen tetap SUPERADMIN saja (aturan backend sama).
   const canUploadSignedDocument =
-    currentUserRole === 'ADMIN' || (!!currentUserId && currentUserId === requestDetail.userId);
-  const canDeleteSignedDocument = currentUserRole === 'ADMIN';
+    currentUserRole === 'SUPERADMIN' || (!!currentUserId && currentUserId === requestDetail.userId);
+  const canDeleteSignedDocument = currentUserRole === 'SUPERADMIN';
   const leaveType = requestDetail.requestTypes?.[0]?.leaveType;
   const userObj = requestDetail.user;
   const detailSegments = requestDetail.segments ?? [];
@@ -629,7 +632,7 @@ export default function LeaveRequestDetailPage({
         {/* Header Bar */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <Link href={currentUserRole === 'ADMIN' ? '/admin/leave-requests' : '/dashboard'}>
+            <Link href={currentUserRole !== 'USER' ? '/admin/leave-requests' : '/dashboard'}>
               <Button variant="outline" size="sm" className="rounded-lg">
                 <ArrowLeft className="w-4 h-4" /> Kembali
               </Button>
@@ -651,7 +654,7 @@ export default function LeaveRequestDetailPage({
           <div className="flex flex-wrap items-center gap-2">
             {/* 1. Edit Data Cuti */}
             {requestDetail.status !== 'CANCELLED' && requestDetail.status !== 'DONE' && (
-              <Link href={currentUserRole === 'ADMIN' ? `/admin/leave-requests/${requestId}/edit` : `/leave-requests/${requestId}/edit`}>
+              <Link href={currentUserRole !== 'USER' ? `/admin/leave-requests/${requestId}/edit` : `/leave-requests/${requestId}/edit`}>
                 <Button variant="outline" size="sm" className="border-indigo-300 text-indigo-700 bg-indigo-50 hover:bg-indigo-100 font-bold">
                   <Edit className="w-4 h-4" /> Edit Data Cuti
                 </Button>
@@ -673,7 +676,7 @@ export default function LeaveRequestDetailPage({
             )}
 
             {/* 2b. Undone (khusus admin): DONE → Menunggu Persetujuan, kuota dikembalikan */}
-            {requestDetail.status === 'DONE' && currentUserRole === 'ADMIN' && (
+            {requestDetail.status === 'DONE' && currentUserRole === 'SUPERADMIN' && (
               <Button
                 onClick={() => {
                   setTargetStatus('ON_PROGRESS');
@@ -688,6 +691,19 @@ export default function LeaveRequestDetailPage({
             )}
 
             {/* 3. Cetak Detail */}
+            {currentUserRole !== 'USER' && (['KNOWING', 'APPROVER'] as const).map(role => (
+              <label key={role} className="flex items-center gap-1.5 text-xs font-bold text-slate-700">
+                {role === 'KNOWING' ? 'Mengetahui' : 'Menyetujui'}
+                <select
+                  className="h-8 rounded-lg border border-slate-300 bg-white px-2 text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  value={printSigner[role]}
+                  onChange={e => setPrintSigner({ ...printSigner, [role]: e.target.value })}
+                >
+                  <option value="">Otomatis</option>
+                  {cutiSigners.filter(s => s.role === role).map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+                </select>
+              </label>
+            ))}
             <Button onClick={() => window.print()} variant="outline" size="sm" className="font-bold border-slate-300">
               <Printer className="w-4 h-4 text-slate-700" /> Cetak Detail Form Resmi
             </Button>
@@ -754,7 +770,7 @@ export default function LeaveRequestDetailPage({
                 </span>
                 <p className="text-sm font-bold text-slate-800 mt-1 flex items-center gap-1.5">
                   <Shield className="w-3.5 h-3.5 text-indigo-600" />
-                  {userObj.role === 'ADMIN' ? 'HR Admin' : 'Karyawan'}
+                  {userObj.role === 'USER' ? 'Karyawan' : 'HR Admin'}
                   <span className="text-slate-400">•</span>
                   <span className="text-indigo-900">
                     {userObj.gender === 'FEMALE' ? 'Perempuan ♀' : 'Laki-laki ♂'}
@@ -1193,9 +1209,9 @@ export default function LeaveRequestDetailPage({
 
           // ---- Blok tanda tangan: ambil dari Master Penanda Tangan Cuti ----
           // Urutan: penanda tangan yang TERHUBUNG ke pemohon → default role → baris aktif pertama.
-          const ownerId = requestDetail.userId;
           const pickSigner = (role: 'KNOWING' | 'APPROVER') =>
-            cutiSigners.find((s) => s.role === role && s.userIdList.includes(ownerId)) ??
+            cutiSigners.find((s) => s.role === role && s.id === printSigner[role]) ??
+            cutiSigners.find((s) => s.role === role && s.preferred) ??
             cutiSigners.find((s) => s.role === role && s.isDefault) ??
             cutiSigners.find((s) => s.role === role) ??
             null;

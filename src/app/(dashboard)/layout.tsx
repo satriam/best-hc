@@ -15,7 +15,7 @@ export default async function DashboardLayout({
     redirect('/login');
   }
 
-  const features = await getUserFeatures(session.id);
+  const features = session.role === 'USER' ? await getUserFeatures(session.id) : undefined;
   const impersonation = await getImpersonation();
 
   return (

@@ -1,3 +1,4 @@
+import { scopedPermission } from '@/lib/admin-permissions';
 import { NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth';
 import { importCutiSignersFromSpkl } from '@/services/cuti-signer.service';
@@ -5,7 +6,7 @@ import { importCutiSignerFromSpklSchema } from '@/schemas/cuti-signer.schema';
 import { normalizeError } from '@/lib/api-error';
 
 /**
- * POST /api/cuti-signers/import-spkl — ADMIN only.
+ * POST /api/cuti-signers/import-spkl — SUPERADMIN only.
  * Salin data master penanda tangan SPKL ke master penanda tangan cuti.
  *
  * Body: `{ items: [{ spklSignerId, role: 'KNOWING' | 'APPROVER', isDefault? }] }`
@@ -13,7 +14,7 @@ import { normalizeError } from '@/lib/api-error';
  */
 export async function POST(request: Request) {
   const session = await getSession();
-  if (!session || session.role !== 'ADMIN') {
+  if (!session || !scopedPermission(session, 'SIGNER_MANAGE')) {
     return NextResponse.json({ success: false, message: 'Forbidden: Admin only' }, { status: 403 });
   }
 
@@ -22,7 +23,7 @@ export async function POST(request: Request) {
     const body = text && text.trim().length > 0 ? JSON.parse(text) : {};
     const validated = importCutiSignerFromSpklSchema.parse(body);
 
-    const result = await importCutiSignersFromSpkl(validated);
+    const result = await importCutiSignersFromSpkl(validated, session);
 
     const parts: string[] = [];
     if (result.copied.length > 0) parts.push(`${result.copied.length} penanda tangan disalin`);

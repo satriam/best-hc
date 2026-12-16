@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth';
+import { scopedPermission } from '@/lib/admin-permissions';
 import { SpklStatus, SpklType } from '@prisma/client';
 import { createSpkl, getSpkls } from '@/services/spkl.service';
 import { getSignerIdsForUser } from '@/services/spkl-signer.service';
@@ -20,7 +21,7 @@ function errorStatus(message: string): number {
   return /forbidden/i.test(message) ? 403 : 400;
 }
 
-/** GET /api/spkl — USER hanya melihat miliknya (atau SPKL yang ia setujui), ADMIN semua. */
+/** GET /api/spkl — USER hanya melihat miliknya (atau SPKL yang ia setujui), SUPERADMIN semua. */
 export async function GET(request: Request) {
   const session = await getSession();
   if (!session) {
@@ -28,13 +29,14 @@ export async function GET(request: Request) {
   }
 
   const { searchParams } = new URL(request.url);
-  const isAdmin = session.role === 'ADMIN';
+  const isAdmin = session.role !== 'USER';
+  if (session.role === 'ADMIN' && !scopedPermission(session, 'SPKL_VIEW')) return NextResponse.json({ success: false, message: 'Forbidden' }, { status: 403 });
 
   // Satu penyetuju bisa terhubung ke banyak user: semua user yang terkait
   // boleh melihat SPKL dengan `approverId` signer tersebut.
   const approverSignerIds = isAdmin ? undefined : await getSignerIdsForUser(session.id);
 
-  const result = await getSpkls({
+  const result = await getSpkls(session, {
     userId: isAdmin ? searchParams.get('userId') || undefined : session.id,
     approverSignerIds,
     status: parseEnumValue(SpklStatus, searchParams.get('status')),
@@ -58,22 +60,23 @@ export async function POST(request: Request) {
     return NextResponse.json({ success: false, message: 'Unauthorized' }, { status: 401 });
   }
 
-  const denied = await featureForbidden(session, 'SPKL');
+  if (session.role === 'ADMIN' && !scopedPermission(session, 'SPKL_CREATE')) return NextResponse.json({ success: false, message: 'Forbidden' }, { status: 403 });
+  const denied = session.role === 'ADMIN' ? null : await featureForbidden(session, 'SPKL', 'CREATE');
   if (denied) return denied;
 
   const { searchParams } = new URL(request.url);
-  // `?strict=1` menjadikan peringatan PP 35/2021 mingguan/bulanan sebagai error (khusus ADMIN).
-  const strict = searchParams.get('strict') === '1' && session.role === 'ADMIN';
+  // `?strict=1` menjadikan peringatan PP 35/2021 mingguan/bulanan sebagai error (khusus SUPERADMIN).
+  const strict = searchParams.get('strict') === '1' && session.role === 'SUPERADMIN';
 
   try {
     const text = await request.text();
     const body = text && text.trim().length > 0 ? JSON.parse(text) : {};
     const validated = createSpklSchema.parse(body);
 
-    const requesterId = session.role === 'ADMIN' ? validated.userId : undefined;
+    const requesterId = session.role !== 'USER' ? validated.userId : undefined;
 
     const { spkl, warnings } = await createSpkl(
-      { id: session.id, role: session.role },
+      session,
       validated,
       {
         strict,

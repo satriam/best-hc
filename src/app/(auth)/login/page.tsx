@@ -47,8 +47,10 @@ function LoginForm() {
         throw new Error(result.message || 'Login gagal');
       }
 
-      if (result.data.role === 'ADMIN') {
+      if (result.data.role === 'SUPERADMIN') {
         router.push('/admin/dashboard');
+      } else if (result.data.role === 'ADMIN') {
+        router.push('/');
       } else {
         router.push(callbackUrl || '/dashboard');
       }

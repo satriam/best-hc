@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { useSpklAccess } from './SpklAccess';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
@@ -118,32 +119,6 @@ function isBlankRow(row: RowDraft): boolean {
   );
 }
 
-/**
- * Daftar karyawan untuk dropdown ADMIN.
- * Utamakan `GET /api/users/options` (ringkas, bisa dicari); bila belum tersedia
- * (404), pakai `GET /api/users` yang sudah ada.
- */
-async function fetchUserOptions(): Promise<UserOption[]> {
-  const direct = await fetch('/api/users/options');
-  if (direct.ok) {
-    const json = await direct.json();
-    if (json?.success && Array.isArray(json.data)) return json.data as UserOption[];
-  }
-
-  const fallback = await fetch('/api/users');
-  const json = await fallback.json();
-  if (!fallback.ok || !json?.success || !Array.isArray(json.data)) return [];
-  return (json.data as UserOption[]).map((user) => ({
-    id: user.id,
-    name: user.name,
-    email: user.email,
-    role: user.role,
-    nip: user.nip ?? null,
-    position: user.position ?? null,
-    workUnit: user.workUnit ?? null,
-  }));
-}
-
 /** Jam baris (0 bila jam belum lengkap/valid). Rumus sama dengan server. */
 function rowHours(row: RowDraft): number {
   if (!TIME_PATTERN.test(row.startTime) || !TIME_PATTERN.test(row.endTime)) return 0;
@@ -173,6 +148,8 @@ interface SpklFormProps {
 }
 
 export function SpklForm({ mode, spklId, initial }: SpklFormProps) {
+  const access = useSpklAccess();
+  const [requesterId, setRequesterId] = useState('');
   const [picId, setPicId] = useState<string>(initial?.picId ?? '');
   const [approverId, setApproverId] = useState<string>(initial?.approverId ?? '');
   const [type, setType] = useState<SpklTypeValue>(initial?.type ?? 'WORKDAY');
@@ -211,7 +188,7 @@ export function SpklForm({ mode, spklId, initial }: SpklFormProps) {
   const [knownWorkers, setKnownWorkers] = useState<WorkerRecord[]>([]);
   const [userOptions, setUserOptions] = useState<UserOption[]>([]);
 
-  const isAdmin = currentUser?.role === 'ADMIN';
+  const isAdmin = currentUser?.role === 'SUPERADMIN' || currentUser?.role === 'ADMIN';
 
   // Direktori pekerja dari localStorage dibaca setelah mount (hindari mismatch SSR).
   useEffect(() => {
@@ -228,8 +205,8 @@ export function SpklForm({ mode, spklId, initial }: SpklFormProps) {
     (async () => {
       try {
         const [picRes, approverRes, meRes] = await Promise.all([
-          fetch('/api/spkl-signers?role=PIC'),
-          fetch('/api/spkl-signers?role=APPROVER'),
+          fetch('/api/spkl-signers?picker=document&role=PIC'),
+          fetch('/api/spkl-signers?picker=document&role=APPROVER'),
           fetch('/api/auth/me'),
         ]);
         const [picJson, approverJson, meJson] = await Promise.all([
@@ -248,14 +225,17 @@ export function SpklForm({ mode, spklId, initial }: SpklFormProps) {
 
         const me = (meJson?.data ?? null) as CurrentUser | null;
 
-        // ADMIN: muat daftar karyawan untuk dropdown per baris.
-        if (me?.role === 'ADMIN') {
-          const options = await fetchUserOptions().catch(() => [] as UserOption[]);
+        // SUPERADMIN: muat daftar karyawan untuk dropdown per baris.
+        if (me && me.role !== 'USER') {
+          const response = await fetch('/api/spkl/employees');
+          if (!response.ok) throw new Error('Gagal memuat karyawan');
+          const { data: options } = await response.json();
+
           if (!cancelled) setUserOptions(options);
         }
 
         // USER biasa: setiap baris otomatis memakai data diri sendiri (read-only).
-        if (me && me.role !== 'ADMIN') {
+        if (me?.role === 'USER') {
           setRows((current) =>
             current.map((row) => ({
               ...row,
@@ -274,7 +254,7 @@ export function SpklForm({ mode, spklId, initial }: SpklFormProps) {
 
           if (fallbackPic) {
             setPicId((current) => current || fallbackPic.id);
-            setWorkUnit((current) => (current.trim() ? current : fallbackPic.workUnit ?? ''));
+            if (me?.role !== 'ADMIN') setWorkUnit((current) => (current.trim() ? current : fallbackPic.workUnit ?? ''));
           }
           if (fallbackApprover) {
             setApproverId((current) => current || fallbackApprover.id);
@@ -302,9 +282,9 @@ export function SpklForm({ mode, spklId, initial }: SpklFormProps) {
     (value: string) => {
       setPicId(value);
       const signer = picSigners.find((item) => item.id === value);
-      if (signer?.workUnit) setWorkUnit(signer.workUnit);
+      if (currentUser?.role !== 'ADMIN' && signer?.workUnit) setWorkUnit(signer.workUnit);
     },
-    [picSigners]
+    [picSigners, currentUser?.role]
   );
 
   /* ------------------------------------------------------------------ */
@@ -342,7 +322,7 @@ export function SpklForm({ mode, spklId, initial }: SpklFormProps) {
   );
 
   /**
-   * ADMIN memilih karyawan dari dropdown → auto-isi NIK / Nama / Jabatan.
+   * SUPERADMIN memilih karyawan dari dropdown → auto-isi NIK / Nama / Jabatan.
    * Memilih opsi kosong berarti "pekerja alih daya manual" (bukan user sistem).
    */
   const handleEmployeeChange = useCallback(
@@ -374,7 +354,7 @@ export function SpklForm({ mode, spklId, initial }: SpklFormProps) {
       const lastCompany = [...current].reverse().find((row) => row.company.trim())?.company;
       const next = createEmptyRow(lastCompany || DEFAULT_COMPANY);
       // USER biasa: baris baru langsung memakai data diri sendiri.
-      if (currentUser && currentUser.role !== 'ADMIN') {
+      if (currentUser?.role === 'USER') {
         next.userId = currentUser.id;
         next.workerNik = currentUser.nip && currentUser.nip !== '-' ? currentUser.nip : '';
         next.workerName = currentUser.name;
@@ -563,6 +543,7 @@ export function SpklForm({ mode, spklId, initial }: SpklFormProps) {
     setSubmitting(asDraft ? 'draft' : 'submit');
 
     const payload = {
+      ...(currentUser?.role === 'ADMIN' && mode === 'create' ? { userId: requesterId } : {}),
       picId,
       approverId,
       type,
@@ -571,7 +552,7 @@ export function SpklForm({ mode, spklId, initial }: SpklFormProps) {
       submit: !asDraft,
       items: effectiveRows.map((row) => ({
         // `userId` opsional: hanya untuk baris yang mewakili akun karyawan.
-        // Bila pemanggil bukan ADMIN, server memaksa memakai id pemanggil.
+        // Bila pemanggil bukan SUPERADMIN, server memaksa memakai id pemanggil.
         ...(row.userId ? { userId: row.userId } : {}),
         workerNik: row.workerNik.trim(),
         workerName: row.workerName.trim(),
@@ -622,6 +603,7 @@ export function SpklForm({ mode, spklId, initial }: SpklFormProps) {
   /* ------------------------------------------------------------------ */
   /* Render                                                              */
   /* ------------------------------------------------------------------ */
+  if (!access.write || (initial && !access.decide && initial.requesterId !== access.id)) return <p>Anda tidak berhak mengubah SPKL.</p>;
   const inputClass =
     'w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent';
   const errorInputClass =
@@ -689,7 +671,7 @@ export function SpklForm({ mode, spklId, initial }: SpklFormProps) {
         </div>
       )}
 
-      {/* A. Identitas */}
+      {currentUser?.role === 'ADMIN' && mode === 'create' && <label>Pemohon <select value={requesterId} onChange={e => setRequesterId(e.target.value)}><option value="">Pilih pemohon</option>{userOptions.map(user => <option key={user.id} value={user.id}>{user.name}</option>)}</select></label>}
       <Card className="p-5 md:p-6 space-y-5">
         <div className="flex items-center gap-2">
           <Users className="w-4 h-4 text-indigo-600" />
@@ -927,7 +909,7 @@ export function SpklForm({ mode, spklId, initial }: SpklFormProps) {
             <thead className="bg-slate-100/80 text-[10px] uppercase tracking-wider text-slate-600 border-b border-slate-200">
               <tr>
                 <th className="px-2 py-2.5 w-8 text-center">#</th>
-                {isAdmin && <th className="px-2 py-2.5 w-[190px]">Karyawan</th>}
+                {access.decide && <th className="px-2 py-2.5 w-[190px]">Karyawan</th>}
                 <th className="px-2 py-2.5 w-[104px]">NIK</th>
                 <th className="px-2 py-2.5 w-[150px]">Nama</th>
                 <th className="px-2 py-2.5 w-[140px]">Jabatan/Posisi</th>
@@ -951,7 +933,7 @@ export function SpklForm({ mode, spklId, initial }: SpklFormProps) {
                     <td className="px-2 py-2 text-center text-[11px] font-bold text-slate-400">
                       {index + 1}
                     </td>
-                    {isAdmin && (
+                    {access.decide && (
                       <td className="px-2 py-2 align-top">
                         <EmployeePicker
                           users={userOptions}

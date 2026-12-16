@@ -1,50 +1,29 @@
-import { NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth';
-import { getAllUsers, getUserOptions, createUser } from '@/services/user.service';
+import { hasAdminPermission } from '@/lib/admin-permissions';
+import { assertPermission, createUser, getAllUsers, getUserOptions, listWorkUnitOptions, loadUserAccess } from '@/services/user.service';
 import { createUserSchema } from '@/schemas/user.schema';
-import { normalizeError } from '@/lib/api-error';
+import { userError } from './response';
 
 export async function GET(request: Request) {
   const session = await getSession();
-  if (!session) {
-    return NextResponse.json({ success: false, message: 'Unauthorized' }, { status: 401 });
-  }
-
-  // `?forSpkl=1` → daftar ringan (id, name, nip, position, workUnit) untuk
-  // auto-isi form SPKL. Aman untuk semua user yang login; tanpa data sensitif.
-  const { searchParams } = new URL(request.url);
-  if (searchParams.get('forSpkl') === '1') {
-    const options = await getUserOptions();
-    return NextResponse.json({ success: true, data: options });
-  }
-
-  if (session.role !== 'ADMIN') {
-    return NextResponse.json({ success: false, message: 'Forbidden' }, { status: 403 });
-  }
-
-  const users = await getAllUsers();
-  return NextResponse.json({ success: true, data: users });
+  if (!session) return userError(401);
+  try {
+    if (new URL(request.url).searchParams.get('forSpkl') === '1') {
+      if (session.role === 'ADMIN') assertPermission(session, 'SPKL_VIEW');
+      return Response.json({ success: true, data: await getUserOptions(session) });
+    }
+    const actor = await loadUserAccess(session.id, 'USER_VIEW');
+    const superadmin = actor.role === 'SUPERADMIN';
+    const units = superadmin ? await listWorkUnitOptions() : actor.satkerScope;
+    return Response.json({ success: true, ...await getAllUsers(actor, new URL(request.url).searchParams), access: { superadmin, units, create: hasAdminPermission(actor, 'USER_CREATE'), update: hasAdminPermission(actor, 'USER_UPDATE'), delete: hasAdminPermission(actor, 'USER_DELETE') } });
+  } catch (error) { return userError(error); }
 }
 
 export async function POST(request: Request) {
   const session = await getSession();
-  if (!session || session.role !== 'ADMIN') {
-    return NextResponse.json({ success: false, message: 'Forbidden' }, { status: 403 });
-  }
-
+  if (!session) return userError(401);
   try {
-    const body = await request.json();
-    const validated = createUserSchema.parse(body);
-
-    const newUser = await createUser(validated);
-
-    return NextResponse.json({
-      success: true,
-      message: 'User berhasil dibuat',
-      data: newUser,
-    });
-  } catch (error: unknown) {
-    const { message, issues } = normalizeError(error, 'Gagal membuat user');
-    return NextResponse.json({ success: false, message, issues }, { status: 400 });
-  }
+    const data = await createUser(session.id, createUserSchema.parse(await request.json()));
+    return Response.json({ success: true, data }, { status: 201 });
+  } catch (error) { return userError(error); }
 }

@@ -241,6 +241,7 @@ export default function AdminQuotasPage() {
   const [savingEdit, setSavingEdit] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [canManage, setCanManage] = useState(false);
 
   const [syncOpen, setSyncOpen] = useState(false);
   const [syncYear, setSyncYear] = useState<number>(new Date().getFullYear());
@@ -281,6 +282,7 @@ export default function AdminQuotasPage() {
       }
       setUsers(Array.isArray(jsonQuotas.data?.users) ? jsonQuotas.data.users : []);
       setUserQuotas(jsonQuotas.data?.userQuotas || []);
+      setCanManage(!!jsonQuotas.canManage);
       if (jsonQuotas.data?.pagination) {
         setPagination(jsonQuotas.data.pagination);
         // Halaman di luar jangkauan (mis. setelah data berkurang) -> server kirim halaman terakhir.
@@ -549,6 +551,7 @@ export default function AdminQuotasPage() {
 
           <Button
             onClick={openSyncDialog}
+            disabled={!canManage}
             variant="outline"
             size="sm"
             className="border-indigo-300 text-indigo-700 bg-indigo-50 hover:bg-indigo-100 font-bold"
@@ -559,6 +562,7 @@ export default function AdminQuotasPage() {
 
           <Button
             onClick={() => setResetModalOpen(true)}
+            disabled={!canManage}
             className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold shadow-md"
             size="sm"
           >
@@ -681,6 +685,7 @@ export default function AdminQuotasPage() {
 
                   <Button
                     onClick={() => annualItem && handleOpenQuotaModal(annualItem)}
+                    disabled={!canManage}
                     variant="outline"
                     size="sm"
                     className="border-indigo-300 text-indigo-700 bg-indigo-50 hover:bg-indigo-100 font-bold"
@@ -721,6 +726,7 @@ export default function AdminQuotasPage() {
                             <button
                               type="button"
                               onClick={() => handleOpenQuotaModal(q)}
+                              disabled={!canManage}
                               title={`Edit kuota ${q.leaveType.name}`}
                               aria-label={`Edit kuota ${q.leaveType.name} ${q.user.name}`}
                               className="p-1 rounded text-slate-400 hover:text-indigo-700 hover:bg-indigo-100 transition-colors"

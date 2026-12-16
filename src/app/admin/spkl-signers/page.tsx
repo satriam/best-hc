@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Modal } from '@/components/ui/Modal';
+import { SignerLibraryButton } from '@/components/signers/SignerLibraryButton';
 import { Input } from '@/components/ui/Input';
 import { apiErrorMessage } from '@/components/spkl/spkl-ui';
 import { UserMultiSelect } from '@/components/spkl/UserMultiSelect';
@@ -15,6 +16,7 @@ import {
   Pencil,
   Plus,
   Power,
+  Trash2,
   RefreshCw,
   ShieldCheck,
   UserCog,
@@ -48,10 +50,18 @@ const EMPTY_FORM: SignerFormState = {
 };
 
 /** Muat master penanda tangan (termasuk nonaktif) + daftar user (tanpa menyentuh state). */
-async function fetchSignersAndUsers(): Promise<{ signers: SpklSigner[]; users: UserOption[] }> {
+const PAGE_SIZE = 10;
+
+type Pagination = { page: number; pages: number; total: number };
+
+/** Muat satu halaman master (server-side: role, cari, page & limit) + daftar user. */
+async function fetchSignersAndUsers(params: { role: string; q: string; page: number }): Promise<{
+  signers: SpklSigner[]; users: UserOption[]; pagination: Pagination; counts: Record<string, number>;
+}> {
+  const search = new URLSearchParams({ active: '0', role: params.role, q: params.q, page: String(params.page), limit: String(PAGE_SIZE) });
   const [signerRes, userRes] = await Promise.all([
-    fetch('/api/spkl-signers?active=0'),
-    fetch('/api/users'),
+    fetch(`/api/spkl-signers?${search}`),
+    fetch('/api/cuti-signers/user-options'),
   ]);
   const signerJson = await signerRes.json();
   if (!signerRes.ok || !signerJson.success) {
@@ -67,6 +77,8 @@ async function fetchSignersAndUsers(): Promise<{ signers: SpklSigner[]; users: U
   return {
     signers: Array.isArray(signerJson.data) ? (signerJson.data as SpklSigner[]) : [],
     users,
+    pagination: signerJson.pagination ?? { page: 1, pages: 1, total: 0 },
+    counts: signerJson.counts ?? {},
   };
 }
 
@@ -85,15 +97,33 @@ export default function SpklSignersPage() {
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [reloadToken, setReloadToken] = useState(0);
+  const [search, setSearch] = useState('');
+  const [query, setQuery] = useState({ q: '', page: 1 });
+  const [pagination, setPagination] = useState<Pagination>({ page: 1, pages: 1, total: 0 });
+  const [counts, setCounts] = useState<Record<string, number>>({});
+
+  const goTo = (next: { q?: string; page: number }) => {
+    setLoading(true);
+    setQuery((current) => ({ q: next.q ?? current.q, page: next.page }));
+  };
+
+  // Cari setelah berhenti mengetik 300 ms; selalu kembali ke halaman 1.
+  useEffect(() => {
+    const timer = setTimeout(() => { if (search.trim() !== query.q) goTo({ q: search.trim(), page: 1 }); }, 300);
+    return () => clearTimeout(timer);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- hanya bereaksi pada ketikan
+  }, [search]);
 
   useEffect(() => {
     let active = true;
 
-    fetchSignersAndUsers()
+    fetchSignersAndUsers({ role: tab, ...query })
       .then((result) => {
         if (!active) return;
         setSigners(result.signers);
         setUsers(result.users);
+        setPagination(result.pagination);
+        setCounts(result.counts);
         setError(null);
       })
       .catch((err: unknown) => {
@@ -107,7 +137,7 @@ export default function SpklSignersPage() {
     return () => {
       active = false;
     };
-  }, [reloadToken]);
+  }, [reloadToken, tab, query]);
 
   const reload = () => {
     setLoading(true);
@@ -119,13 +149,7 @@ export default function SpklSignersPage() {
     [signers, tab]
   );
 
-  const countByRole = useMemo(
-    () => ({
-      PIC: signers.filter((signer) => signer.role === 'PIC').length,
-      APPROVER: signers.filter((signer) => signer.role === 'APPROVER').length,
-    }),
-    [signers]
-  );
+  const countByRole: Record<string, number> = { PIC: counts.PIC ?? 0, APPROVER: counts.APPROVER ?? 0 };
 
   /**
    * Pilihan user untuk multi-select. User yang sudah terhubung tetapi tidak ada
@@ -233,6 +257,23 @@ export default function SpklSignersPage() {
     }
   };
 
+  const removeSigner = async (signer: { id: string; name: string }) => {
+    if (!confirm(`Hapus ${signer.name}? Tautan user di baris ini ikut terhapus. Tidak bisa dibatalkan.`)) return;
+    setTogglingId(signer.id);
+    setActionMsg(null);
+    try {
+      const response = await fetch(`/api/spkl-signers/${signer.id}`, { method: 'DELETE' });
+      const json = await response.json();
+      if (!response.ok || !json.success) throw new Error(json.message || 'Gagal menghapus penanda tangan');
+      setActionMsg({ type: 'success', text: json.message || 'Penanda tangan dihapus.' });
+      setReloadToken((token) => token + 1);
+    } catch (err) {
+      setActionMsg({ type: 'error', text: err instanceof Error ? err.message : 'Gagal menghapus penanda tangan' });
+    } finally {
+      setTogglingId(null);
+    }
+  };
+
   const toggleActive = async (signer: SpklSigner) => {
     const nextActive = !signer.isActive;
     if (
@@ -293,6 +334,11 @@ export default function SpklSignersPage() {
           <Button variant="outline" size="sm" onClick={reload} disabled={loading}>
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /> Muat ulang
           </Button>
+          <SignerLibraryButton
+            endpoint="/api/spkl-signers/library"
+            roleLabels={{ PIC: 'PIC', APPROVER: 'Penyetuju' }}
+            onDone={(text) => { setActionMsg({ type: 'success', text }); reload(); }}
+          />
           <Button size="md" onClick={openCreate} className="font-bold">
             <Plus className="w-4 h-4" /> Tambah {tab === 'PIC' ? 'PIC' : 'Penyetuju'}
           </Button>
@@ -330,7 +376,7 @@ export default function SpklSignersPage() {
             <button
               key={item.value}
               type="button"
-              onClick={() => setTab(item.value)}
+              onClick={() => { setTab(item.value); goTo({ page: 1 }); }}
               className={`px-4 py-2.5 text-xs font-bold border-b-2 -mb-px transition-colors ${
                 active
                   ? 'border-indigo-600 text-indigo-700'
@@ -345,6 +391,15 @@ export default function SpklSignersPage() {
           );
         })}
       </div>
+
+      <input
+        type="search"
+        value={search}
+        onChange={(event) => setSearch(event.target.value)}
+        placeholder="Cari nama, NIP, jabatan, departemen, satker…"
+        aria-label="Cari penanda tangan"
+        className="w-full sm:w-96 h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+      />
 
       {/* Tabel */}
       <Card className="p-0 overflow-hidden border border-slate-200">
@@ -379,7 +434,7 @@ export default function SpklSignersPage() {
                         <UserCog className="w-6 h-6" />
                       </span>
                       <p className="text-sm font-bold text-slate-700">
-                        Belum ada {tab === 'PIC' ? 'PIC' : 'penyetuju'} terdaftar.
+                        {query.q ? `Tidak ada hasil untuk "${query.q}".` : <>Belum ada {tab === 'PIC' ? 'PIC' : 'penyetuju'} terdaftar.</>}
                       </p>
                       <Button size="sm" onClick={openCreate} className="mt-1">
                         <Plus className="w-4 h-4" /> Tambah sekarang
@@ -463,6 +518,9 @@ export default function SpklSignersPage() {
                       </span>
                     </td>
                     <td className="px-4 py-4">
+                      {signer.canManage === false ? (
+                        <p className="text-center text-[10px] text-slate-400">Master satker lain</p>
+                      ) : (
                       <div className="flex items-center justify-center gap-1">
                         <button
                           type="button"
@@ -491,7 +549,18 @@ export default function SpklSignersPage() {
                             <Power className="w-4 h-4" />
                           )}
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => removeSigner(signer)}
+                          disabled={togglingId === signer.id}
+                          title="Hapus"
+                          aria-label={`Hapus ${signer.name}`}
+                          className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition-colors disabled:opacity-40"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
                       </div>
+                      )}
                     </td>
                   </tr>
                 ))
@@ -500,6 +569,15 @@ export default function SpklSignersPage() {
           </table>
         </div>
       </Card>
+      <nav aria-label="Halaman penanda tangan" className="flex items-center justify-between gap-2 text-xs text-slate-600">
+        <Button variant="outline" size="sm" disabled={loading || pagination.page <= 1} onClick={() => goTo({ page: pagination.page - 1 })}>
+          Sebelumnya
+        </Button>
+        <span role="status">{loading ? 'Memuat…' : `${pagination.total} data · Halaman ${pagination.page} dari ${pagination.pages}`}</span>
+        <Button variant="outline" size="sm" disabled={loading || pagination.page >= pagination.pages} onClick={() => goTo({ page: pagination.page + 1 })}>
+          Berikutnya
+        </Button>
+      </nav>
 
       <div className="flex items-start gap-2 p-4 rounded-xl bg-indigo-50/70 border border-indigo-200 text-[11px] text-indigo-900">
         <ShieldCheck className="w-4 h-4 mt-0.5 shrink-0" />

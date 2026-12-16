@@ -41,6 +41,7 @@ export async function PUT(request: Request) {
     return NextResponse.json({ success: false, message: 'Unauthorized' }, { status: 401 });
   }
 
+  if (session.role !== 'SUPERADMIN') return NextResponse.json({ success: false }, { status: 403 });
   try {
     const text = await request.text();
     const body = text && text.trim().length > 0 ? JSON.parse(text) : {};

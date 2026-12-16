@@ -10,7 +10,9 @@ interface AppLayoutProps {
     id: string;
     name: string;
     email: string;
-    role: 'ADMIN' | 'USER';
+    adminPermissions?: string[];
+    satkerScope?: string[];
+    role: 'ADMIN' | 'SUPERADMIN' | 'USER';
   };
   /** Fitur USER yang aktif; dipakai Sidebar. */
   features?: string[];
@@ -27,6 +29,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children, user, features, 
   return (
     <div className="min-h-screen bg-slate-50 flex text-slate-800 font-sans antialiased">
       <Sidebar
+        access={user}
         userRole={user.role}
         userName={user.name}
         userEmail={user.email}

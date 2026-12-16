@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'crypto';
 import bcrypt from 'bcryptjs';
 import { prisma } from '@/lib/db';
 import { sendMail } from '@/lib/mailer';
-import { createSessionToken, getSession, setSessionCookie } from '@/lib/auth';
+import { createSessionToken, getAdminSession, setSessionCookie } from '@/lib/auth';
 
 const TTL_MS = 60 * 60 * 1000;
 const COOLDOWN_MS = 60 * 1000;
@@ -11,8 +11,8 @@ const MAX_PER_HOUR = 5;
 const hashToken = (t: string) => createHash('sha256').update(t).digest('hex');
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-async function refreshSession(user: { id: string; name: string; email: string; role: 'ADMIN' | 'USER' }) {
-  const session = await getSession();
+async function refreshSession(user: { id: string; name: string; email: string; role: 'ADMIN' | 'SUPERADMIN' | 'USER' }) {
+  const session = await getAdminSession();
   if (session?.id === user.id) {
     await setSessionCookie(
       await createSessionToken({ id: user.id, name: user.name, email: user.email, role: user.role })

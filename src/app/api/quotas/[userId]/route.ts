@@ -1,3 +1,5 @@
+import { scopedPermission, unitFilter } from '@/lib/admin-permissions';
+import { prisma } from '@/lib/db';
 import { NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth';
 import { isApiError, isZodError, normalizeError, normalizeZodError } from '@/lib/api-error';
@@ -14,7 +16,7 @@ export async function GET(
   }
 
   const { userId } = await params;
-  if (session.role !== 'ADMIN' && session.id !== userId) {
+  if (session.role !== 'SUPERADMIN' && session.id !== userId && (!scopedPermission(session, 'KUOTA_VIEW') || !await prisma.user.findFirst({ where: { id: userId, deletedAt: null, ...unitFilter(session, 'KUOTA_VIEW') }, select: { id: true } }))) {
     return NextResponse.json({ success: false, message: 'Forbidden' }, { status: 403 });
   }
 
@@ -37,7 +39,7 @@ export async function PUT(
   { params }: { params: Promise<{ userId: string }> }
 ) {
   const session = await getSession();
-  if (!session || session.role !== 'ADMIN') {
+  if (!session || !scopedPermission(session, 'KUOTA_UPDATE')) {
     return NextResponse.json({ success: false, message: 'Forbidden: Admin only' }, { status: 403 });
   }
 
@@ -59,7 +61,7 @@ export async function PUT(
       value,
       year,
       leaveTypeId: validated.leaveTypeId,
-    });
+    }, session);
 
     return NextResponse.json({
       success: true,

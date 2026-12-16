@@ -1,3 +1,4 @@
+import { scopedPermission } from '@/lib/admin-permissions';
 import { NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth';
 import { getQuotaHistories } from '@/services/quota.service';
@@ -9,12 +10,9 @@ export async function GET(request: Request) {
   }
 
   const { searchParams } = new URL(request.url);
-  const targetUserId =
-    session.role === 'ADMIN'
-      ? searchParams.get('userId') || undefined
-      : session.id;
-
-  const data = await getQuotaHistories(targetUserId);
+  const admin = scopedPermission(session, 'KUOTA_VIEW');
+  const targetUserId = admin ? searchParams.get('userId') || undefined : session.id;
+  const data = await getQuotaHistories(targetUserId, admin ? session : undefined);
 
   return NextResponse.json({ success: true, data });
 }

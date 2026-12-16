@@ -1,10 +1,11 @@
+import { scopedPermission } from '@/lib/admin-permissions';
 import { NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth';
 import { resetAnnualQuotas } from '@/services/quota.service';
 
 export async function POST(request: Request) {
   const session = await getSession();
-  if (!session || session.role !== 'ADMIN') {
+  if (!session || !scopedPermission(session, 'KUOTA_UPDATE')) {
     return NextResponse.json({ success: false, message: 'Unauthorized / Admin Only' }, { status: 401 });
   }
 
@@ -13,7 +14,7 @@ export async function POST(request: Request) {
     const body = text && text.trim().length > 0 ? JSON.parse(text) : {};
     const year = body.year || new Date().getFullYear();
 
-    const results = await resetAnnualQuotas(year);
+    const results = await resetAnnualQuotas(session, year);
 
     return NextResponse.json({
       success: true,

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth';
+import { scopedPermission, unitFilter } from '@/lib/admin-permissions';
 import { getLeaveRequests, createLeaveRequest } from '@/services/leave.service';
 import { createLeaveRequestPayloadSchema } from '@/schemas/leave.schema';
 import { LeaveStatus } from '@prisma/client';
@@ -21,17 +22,23 @@ export async function GET(request: Request) {
   const endDate = searchParams.get('endDate') || undefined;
   const searchUser = searchParams.get('searchUser') || undefined;
 
-  // USER can only see their own leave requests unless ADMIN
-  const userIdFilter = session.role === 'ADMIN' ? searchParams.get('userId') || undefined : session.id;
+  const userIdFilter =
+    session.role === 'USER' ? session.id : searchParams.get('userId') || undefined;
+  if (session.role === 'ADMIN' && !scopedPermission(session, 'CUTI_VIEW')) {
+    return NextResponse.json({ success: false, message: 'Forbidden' }, { status: 403 });
+  }
 
-  const data = await getLeaveRequests({
-    userId: userIdFilter,
-    leaveTypeId,
-    status: status || undefined,
-    startDate,
-    endDate,
-    searchUser,
-  });
+  const data = await getLeaveRequests(
+    {
+      userId: userIdFilter,
+      leaveTypeId,
+      status: status || undefined,
+      startDate,
+      endDate,
+      searchUser,
+    },
+    session.role === 'ADMIN' ? session : undefined
+  );
 
   return NextResponse.json({ success: true, data });
 }
@@ -42,7 +49,8 @@ export async function POST(request: Request) {
     return NextResponse.json({ success: false, message: 'Unauthorized' }, { status: 401 });
   }
 
-  const denied = await featureForbidden(session, 'CUTI');
+  if (session.role === 'ADMIN' && !scopedPermission(session, 'CUTI_CREATE')) return NextResponse.json({ success: false, message: 'Forbidden' }, { status: 403 });
+  const denied = session.role === 'ADMIN' ? null : await featureForbidden(session, 'CUTI', 'CREATE');
   if (denied) return denied;
 
   try {
@@ -51,9 +59,11 @@ export async function POST(request: Request) {
 
     const validatedData = createLeaveRequestPayloadSchema.parse(body);
 
-    // ADMIN can create leave requests on behalf of another user
+    // SUPERADMIN can create leave requests on behalf of another user
     const targetUserId =
-      session.role === 'ADMIN' && validatedData.userId ? validatedData.userId : session.id;
+      session.role !== 'USER' && validatedData.userId ? validatedData.userId : session.id;
+    // Admin boleh mengajukan untuk dirinya sendiri; untuk orang lain harus USER di satkernya.
+    if (session.role === 'ADMIN' && targetUserId !== session.id && !await prisma.user.findFirst({ where: { id: targetUserId, role: 'USER', deletedAt: null, ...unitFilter(session, 'CUTI_CREATE') }, select: { id: true } })) return NextResponse.json({ success: false, message: 'Forbidden' }, { status: 403 });
 
     const result = await createLeaveRequest(targetUserId, validatedData);
 

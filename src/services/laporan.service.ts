@@ -1,6 +1,9 @@
 import { prisma } from '@/lib/db';
 import { ApiError } from '@/lib/api-error';
 import { Prisma } from '@prisma/client';
+import { getSession } from '@/lib/auth';
+import { allowsAction } from '@/lib/features';
+import { laporanScope } from './laporan-scope';
 import PizZip from 'pizzip';
 import { renderLaporanDocx } from '@/lib/laporan/build-docx';
 import {
@@ -118,6 +121,7 @@ function toPayload(input: LaporanInput, signers: LaporanPayload['signers']): Lap
 export async function listLaporan(filter: LaporanListFilter = {}) {
   return prisma.laporanBulanan.findMany({
     where: {
+      ...await laporanScope(),
       ...(filter.period ? { period: filter.period } : {}),
       ...(filter.status ? { status: filter.status } : {}),
     },
@@ -128,7 +132,7 @@ export async function listLaporan(filter: LaporanListFilter = {}) {
 
 export async function getLaporanById(id: string, options: { withPayload?: boolean } = {}) {
   const row = await prisma.laporanBulanan.findUnique({
-    where: { id },
+    where: { id, ...await laporanScope() },
     ...(options.withPayload ? {} : { select: listSelect }),
   });
   if (!row) throw new ApiError('Laporan tidak ditemukan', 404);
@@ -140,7 +144,7 @@ export async function getLaporanById(id: string, options: { withPayload?: boolea
  * resmi datar (`payload`) + `needsDriveSync`.
  */
 export async function getLaporanDetail(id: string) {
-  const row = await prisma.laporanBulanan.findUnique({ where: { id } });
+  const row = await prisma.laporanBulanan.findUnique({ where: { id, ...await laporanScope() } });
   if (!row) throw new ApiError('Laporan tidak ditemukan', 404);
 
   const stored = row.meta as unknown as LaporanPayload | null;
@@ -178,17 +182,14 @@ export async function generateLaporan(input: LaporanInput, createdById: string |
   const projectName = input.meta.project.trim();
   const version = input.meta.version?.trim() || '1.0';
 
-  const existing = await prisma.laporanBulanan.findUnique({
-    where: {
-      period_projectName_version: {
-        period: input.meta.period,
-        projectName,
-        version,
-      },
-    },
+  const scope = await laporanScope('LAPORAN_CREATE');
+  const existing = await prisma.laporanBulanan.findFirst({
+    where: { ...scope, period: input.meta.period, projectName, version },
     select: { id: true, status: true, meta: true },
   });
 
+  const actor = await getSession();
+  if (!actor || (actor.role === 'USER' && (createdById !== actor.id || !allowsAction(actor.features ?? [], 'LAPORAN', existing ? 'UPDATE' : 'CREATE')))) throw new ApiError('Forbidden', 403);
   const previousPayload = existing?.meta
     ? (existing.meta as unknown as LaporanPayload)
     : undefined;
@@ -206,26 +207,16 @@ export async function generateLaporan(input: LaporanInput, createdById: string |
     status: existing?.status ?? 'draft',
     needsDriveSync: isArchived,
     meta: payload as unknown as Prisma.InputJsonValue,
-    createdById: createdById ?? null,
   };
 
-  const record = await prisma.laporanBulanan.upsert({
-    where: {
-      period_projectName_version: {
-        period: input.meta.period,
-        projectName,
-        version,
-      },
-    },
-    create: {
-      period: input.meta.period,
-      projectName,
-      version,
-      ...data,
-    },
-    update: data,
-    select: listSelect,
-  });
+  if (!existing && scope.createdById && typeof scope.createdById !== 'string' &&
+      (!createdById || !scope.createdById.in.includes(createdById))) throw new ApiError('Forbidden', 403);
+  const record = existing
+    ? await prisma.laporanBulanan.update({ where: { id: existing.id, ...scope }, data, select: listSelect })
+    : await prisma.laporanBulanan.create({ data: { ...data, createdById, period: input.meta.period, projectName, version }, select: listSelect }).catch(error => {
+      if (isUniqueViolation(error)) throw new ApiError('Konflik versi laporan', 409);
+      throw error;
+    });
 
   const docxPath = await saveLaporanDocx(record.id, buffer);
 
@@ -239,7 +230,7 @@ export async function generateLaporan(input: LaporanInput, createdById: string |
  * dengan baris lain (kalau bentrok → 409).
  */
 export async function saveLaporanDraft(id: string, input: LaporanInput) {
-  const row = await prisma.laporanBulanan.findUnique({ where: { id } });
+  const row = await prisma.laporanBulanan.findUnique({ where: { id, ...await laporanScope('LAPORAN_UPDATE') } });
   if (!row) throw new ApiError('Laporan tidak ditemukan', 404);
 
   const previousPayload = row.meta ? (row.meta as unknown as LaporanPayload) : undefined;
@@ -251,7 +242,7 @@ export async function saveLaporanDraft(id: string, input: LaporanInput) {
 
   try {
     return await prisma.laporanBulanan.update({
-      where: { id },
+      where: { id, ...await laporanScope('LAPORAN_UPDATE') },
       data: {
         period: input.meta.period,
         projectName,
@@ -281,7 +272,7 @@ export async function saveLaporanDraft(id: string, input: LaporanInput) {
  * ada di Drive sehingga `needsDriveSync` diset `true`.
  */
 export async function regenerateLaporan(id: string) {
-  const row = await prisma.laporanBulanan.findUnique({ where: { id } });
+  const row = await prisma.laporanBulanan.findUnique({ where: { id, ...await laporanScope('LAPORAN_UPDATE') } });
   if (!row) throw new ApiError('Laporan tidak ditemukan', 404);
 
   const payload = readPayload(row.meta);
@@ -289,7 +280,7 @@ export async function regenerateLaporan(id: string) {
   const docxPath = await saveLaporanDocx(row.id, buffer);
 
   const record = await prisma.laporanBulanan.update({
-    where: { id },
+    where: { id, ...await laporanScope('LAPORAN_UPDATE') },
     data: row.status === 'selesai' ? { needsDriveSync: true } : {},
     select: listSelect,
   });
@@ -322,7 +313,7 @@ export function nextVersionLabel(current: string): string {
  *   diunggah dengan nama versi baru.
  */
 export async function finalizeLaporan(id: string, options: { bumpVersion?: boolean } = {}) {
-  const row = await prisma.laporanBulanan.findUnique({ where: { id } });
+  const row = await prisma.laporanBulanan.findUnique({ where: { id, ...await laporanScope('LAPORAN_UPDATE') } });
   if (!row) throw new ApiError('Laporan tidak ditemukan', 404);
 
   const payload = readPayload(row.meta);
@@ -378,7 +369,7 @@ export async function finalizeLaporan(id: string, options: { bumpVersion?: boole
   const docxPath = await saveLaporanDocx(row.id, buffer);
 
   const record = await prisma.laporanBulanan.update({
-    where: { id },
+    where: { id, ...await laporanScope('LAPORAN_UPDATE') },
     data: {
       status: 'selesai',
       version,
@@ -429,7 +420,7 @@ function normalizeForPreview(buffer: Buffer): Buffer {
  * `needsDriveSync` (beda dengan `regenerateLaporan`).
  */
 export async function renderLaporanPreview(id: string) {
-  const row = await prisma.laporanBulanan.findUnique({ where: { id } });
+  const row = await prisma.laporanBulanan.findUnique({ where: { id, ...await laporanScope() } });
   if (!row) throw new ApiError('Laporan tidak ditemukan', 404);
 
   const buffer = normalizeForPreview(renderLaporanDocx(readPayload(row.meta)));
@@ -447,12 +438,12 @@ export async function renderLaporanPreview(id: string) {
  */
 export async function deleteLaporan(id: string) {
   const row = await prisma.laporanBulanan.findUnique({
-    where: { id },
+    where: { id, ...await laporanScope('LAPORAN_UPDATE') },
     select: { id: true, title: true, driveLink: true },
   });
   if (!row) throw new ApiError('Laporan tidak ditemukan', 404);
 
-  await prisma.laporanBulanan.delete({ where: { id } });
+  await prisma.laporanBulanan.delete({ where: { id, ...await laporanScope('LAPORAN_UPDATE') } });
   await deleteLaporanDocx(id);
 
   return { id: row.id, title: row.title, driveLink: row.driveLink };

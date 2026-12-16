@@ -6,7 +6,7 @@ import { deleteSignedDocument, parseEntityType } from '@/services/signed-documen
 /**
  * DELETE /api/documents/[entityType]/[entityId]/[docId]
  *
- * Hapus permanen (ADMIN saja): file di Google Drive dihapus lebih dulu, baru
+ * Hapus permanen (SUPERADMIN saja): file di Google Drive dihapus lebih dulu, baru
  * baris `signed_documents` dihapus (hard delete). Kalau Drive gagal, DB tidak
  * berubah dan API mengembalikan 502. Idempotent: Drive 404 dan DELETE berulang
  * untuk baris yang sudah hilang sama-sama dianggap sukses.
@@ -19,7 +19,7 @@ export async function DELETE(
   if (!session) {
     return NextResponse.json({ success: false, message: 'Unauthorized' }, { status: 401 });
   }
-  if (session.role !== 'ADMIN') {
+  if (session.role !== 'SUPERADMIN') {
     return NextResponse.json(
       { success: false, message: 'Hanya admin yang boleh menghapus dokumen' },
       { status: 403 }

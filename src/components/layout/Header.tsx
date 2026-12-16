@@ -86,7 +86,7 @@ export const Header: React.FC<HeaderProps> = ({
             title={`Masuk sebagai ${userName}`}
             className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-50 border border-slate-200 text-xs text-slate-600 font-medium"
           >
-            {userRole === 'ADMIN' ? (
+            {userRole === 'SUPERADMIN' ? (
               <>
                 <ShieldCheck className="w-3.5 h-3.5 text-indigo-600" />
                 <span>Administrator</span>

@@ -10,6 +10,7 @@ export async function GET(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  if ((await getSession())?.role !== 'SUPERADMIN') return NextResponse.json({ success: false }, { status: 403 });
   const { id } = await params;
   const leaveType = await getLeaveTypeById(id);
 
@@ -28,7 +29,7 @@ export async function PUT(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const session = await getSession();
-  if (!session || session.role !== 'ADMIN') {
+  if (!session || session.role !== 'SUPERADMIN') {
     return NextResponse.json({ success: false, message: 'Forbidden' }, { status: 403 });
   }
 
@@ -43,9 +44,9 @@ export async function PUT(
       message: 'Jenis cuti berhasil diperbarui',
       data: updated,
     });
-  } catch (error: any) {
+  } catch (error) {
     return NextResponse.json(
-      { success: false, message: error.message || 'Gagal memperbarui jenis cuti' },
+      { success: false, message: error instanceof Error ? error.message : 'Gagal memperbarui jenis cuti' },
       { status: 400 }
     );
   }
@@ -56,7 +57,7 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const session = await getSession();
-  if (!session || session.role !== 'ADMIN') {
+  if (!session || session.role !== 'SUPERADMIN') {
     return NextResponse.json({ success: false, message: 'Forbidden' }, { status: 403 });
   }
 
@@ -68,9 +69,9 @@ export async function DELETE(
       success: true,
       message: 'Jenis cuti berhasil dihapus',
     });
-  } catch (error: any) {
+  } catch (error) {
     return NextResponse.json(
-      { success: false, message: error.message || 'Gagal menghapus jenis cuti' },
+      { success: false, message: error instanceof Error ? error.message : 'Gagal menghapus jenis cuti' },
       { status: 400 }
     );
   }
