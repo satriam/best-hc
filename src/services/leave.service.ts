@@ -1456,7 +1456,9 @@ export async function getLeaveRequests(
 
 export async function getLeaveRequestById(id: string, actor: AdminActor & { id: string }) {
   const request = await prisma.leaveRequest.findFirst({
-    where: { id, deletedAt: null, ...(actor.role === 'USER' ? { userId: actor.id } : { OR: [{ user: unitFilter(actor, 'CUTI_VIEW') }, { userId: actor.id }] }) },
+    // SUPERADMIN tanpa filter: unitFilter = {} dan `user: {}` di dalam OR tidak cocok dengan baris mana pun.
+    where: actor.role === 'SUPERADMIN' ? { id, deletedAt: null }
+      : { id, deletedAt: null, ...(actor.role === 'USER' ? { userId: actor.id } : { OR: [{ user: unitFilter(actor, 'CUTI_VIEW') }, { userId: actor.id }] }) },
     include: {
       user: {
         select: {
