@@ -1,6 +1,6 @@
 import React from 'react';
 import { redirect } from 'next/navigation';
-import { getSession } from '@/lib/auth';
+import { getSession, getImpersonation } from '@/lib/auth';
 import { AppLayout } from '@/components/layout/AppLayout';
 
 export default async function AdminLayout({
@@ -14,9 +14,11 @@ export default async function AdminLayout({
     redirect('/login');
   }
 
-  if (session.role !== 'ADMIN') {
+  if (session.role !== 'ADMIN' && session.role !== 'SUPERADMIN') {
     redirect('/dashboard');
   }
 
-  return <AppLayout user={session}>{children}</AppLayout>;
+  const impersonation = await getImpersonation();
+
+  return <AppLayout user={session} impersonatedBy={impersonation?.adminName}>{children}</AppLayout>;
 }

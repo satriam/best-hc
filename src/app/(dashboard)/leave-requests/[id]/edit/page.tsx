@@ -45,7 +45,7 @@ export default function EditLeaveRequestPage({
   const [loadingForm, setLoadingForm] = useState(true);
   const [userRemainingQuota, setUserRemainingQuota] = useState<number | null>(null);
   const [userGender, setUserGender] = useState<'MALE' | 'FEMALE'>('MALE');
-  const [currentUserRole, setCurrentUserRole] = useState<'USER' | 'ADMIN'>('USER');
+  const [currentUserRole, setCurrentUserRole] = useState<'USER' | 'ADMIN' | 'SUPERADMIN'>('USER');
   const [showMaleWarningModal, setShowMaleWarningModal] = useState(false);
   const [allHolidays, setAllHolidays] = useState<HolidayDetail[]>([]);
   const [userBookedDates, setUserBookedDates] = useState<BookedDateDetail[]>([]);
@@ -53,6 +53,8 @@ export default function EditLeaveRequestPage({
   const [calculatedDays, setCalculatedDays] = useState<number>(0);
   const [holidaysInRange, setHolidaysInRange] = useState<HolidayDetail[]>([]);
   const [weekendDaysCount, setWeekendDaysCount] = useState<number>(0);
+  /** Pemilik pengajuan: roster SHIFT-nya dipakai saat menghitung hari. */
+  const [ownerId, setOwnerId] = useState<string>('');
 
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -111,6 +113,7 @@ export default function EditLeaveRequestPage({
         }
 
         const existing = jsonDetail.data;
+        setOwnerId(existing.user?.id ?? existing.userId ?? '');
 
         if (existing.status === 'DONE' || existing.status === 'CANCELLED') {
           throw new Error('Pengajuan cuti yang telah berstatus DONE (Selesai) atau CANCELLED tidak dapat diubah lagi.');
@@ -201,6 +204,7 @@ export default function EditLeaveRequestPage({
             leaveTypeIds: selectedTypeIds,
             startDate,
             endDate,
+            ...(ownerId ? { userId: ownerId } : {}),
           }),
         });
 
@@ -216,7 +220,7 @@ export default function EditLeaveRequestPage({
     }
 
     calculateDays();
-  }, [selectedTypeIds, startDate, endDate]);
+  }, [selectedTypeIds, startDate, endDate, ownerId]);
 
   const handleSelectLeaveType = (typeId: string) => {
     const selectedType = leaveTypes.find((t) => t.id === typeId);
@@ -271,7 +275,7 @@ export default function EditLeaveRequestPage({
         throw new Error(json.message || 'Gagal memperbarui pengajuan cuti');
       }
 
-      const redirectPath = currentUserRole === 'ADMIN' ? `/admin/leave-requests/${requestId}` : `/leave-requests/${requestId}`;
+      const redirectPath = currentUserRole !== 'USER' ? `/admin/leave-requests/${requestId}` : `/leave-requests/${requestId}`;
       router.push(redirectPath);
       router.refresh();
     } catch (err: any) {
@@ -291,7 +295,7 @@ export default function EditLeaveRequestPage({
     return type.daysDescription || (type.defaultDays ? `${type.defaultDays} Hari` : 'Sesuai Ketentuan');
   };
 
-  const backUrl = currentUserRole === 'ADMIN' ? `/admin/leave-requests/${requestId}` : `/leave-requests/${requestId}`;
+  const backUrl = currentUserRole !== 'USER' ? `/admin/leave-requests/${requestId}` : `/leave-requests/${requestId}`;
 
   if (loadingForm) {
     return (

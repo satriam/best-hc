@@ -1,3 +1,4 @@
+import { scopedPermission } from '@/lib/admin-permissions';
 import { NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth';
 import {
@@ -18,7 +19,7 @@ export async function GET(
   }
 
   const { id } = await params;
-  const signer = await getSpklSignerById(id);
+  const signer = await getSpklSignerById(id, session);
 
   if (!signer) {
     return NextResponse.json(
@@ -27,7 +28,7 @@ export async function GET(
     );
   }
 
-  if (!signer.isActive && session.role !== 'ADMIN') {
+  if (!signer.isActive && !scopedPermission(session, 'SIGNER_VIEW')) {
     return NextResponse.json({ success: false, message: 'Forbidden' }, { status: 403 });
   }
 
@@ -39,7 +40,7 @@ async function handleUpdate(
   paramsPromise: Promise<{ id: string }>
 ) {
   const session = await getSession();
-  if (!session || session.role !== 'ADMIN') {
+  if (!session || !scopedPermission(session, 'SIGNER_UPDATE')) {
     return NextResponse.json({ success: false, message: 'Forbidden: Admin only' }, { status: 403 });
   }
 
@@ -50,7 +51,7 @@ async function handleUpdate(
     const body = text && text.trim().length > 0 ? JSON.parse(text) : {};
     const validated = updateSpklSignerSchema.parse(body);
 
-    const updated = await updateSpklSigner(id, validated);
+    const updated = await updateSpklSigner(id, validated, session);
 
     return NextResponse.json({
       success: true,
@@ -81,14 +82,14 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const session = await getSession();
-  if (!session || session.role !== 'ADMIN') {
+  if (!session || !scopedPermission(session, 'SIGNER_DELETE')) {
     return NextResponse.json({ success: false, message: 'Forbidden: Admin only' }, { status: 403 });
   }
 
   const { id } = await params;
 
   try {
-    const result = await deleteSpklSigner(id);
+    const result = await deleteSpklSigner(id, session);
 
     return NextResponse.json({
       success: true,

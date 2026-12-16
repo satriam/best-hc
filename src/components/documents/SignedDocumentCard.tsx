@@ -25,7 +25,7 @@ import {
  *   `https://drive.google.com/file/d/<driveFileId>/preview`
  *   (URL `/view` diblokir Google untuk embed, jadi jangan dipakai di iframe),
  * - menyediakan fallback "Buka di tab baru" memakai `driveWebViewLink`,
- * - menyediakan upload / ganti untuk pemilik entity & ADMIN, hapus hanya ADMIN.
+ * - menyediakan upload / ganti untuk pemilik entity & SUPERADMIN, hapus hanya SUPERADMIN.
  *
  * Satu entity hanya punya SATU dokumen: ganti dokumen menghapus dokumen lama
  * (baris DB + file Drive), jadi tidak ada daftar "versi lama" di kartu ini.
@@ -51,12 +51,12 @@ interface SignedDocumentCardProps {
   entityType: SignedDocumentEntityType;
   entityId: string;
   /**
-   * Boleh upload / ganti PDF: ADMIN (entity apa pun) atau pemilik entity.
+   * Boleh upload / ganti PDF: SUPERADMIN (entity apa pun) atau pemilik entity.
    * Backend tetap menegakkan aturan yang sama (`assertCanUpload`) — prop ini
    * hanya mengatur tampilan tombol.
    */
   canUpload: boolean;
-  /** Boleh menghapus dokumen: ADMIN saja. */
+  /** Boleh menghapus dokumen: SUPERADMIN saja. */
   canDelete: boolean;
   className?: string;
 }

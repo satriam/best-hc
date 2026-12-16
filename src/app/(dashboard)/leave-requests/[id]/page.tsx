@@ -28,6 +28,7 @@ import {
   Mail,
   Shield,
   Upload,
+  RotateCcw,
 } from 'lucide-react';
 import Link from 'next/link';
 
@@ -131,7 +132,7 @@ export default function LeaveRequestDetailPage({
   const [requestDetail, setRequestDetail] = useState<LeaveRequestDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [currentUserRole, setCurrentUserRole] = useState<'USER' | 'ADMIN'>('USER');
+  const [currentUserRole, setCurrentUserRole] = useState<'USER' | 'ADMIN' | 'SUPERADMIN'>('USER');
   /** Id user login — dipakai untuk mengecek kepemilikan pengajuan (upload dokumen). */
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
 
@@ -139,20 +140,23 @@ export default function LeaveRequestDetailPage({
    * Master penanda tangan cuti (GET /api/cuti-signers?active=1).
    * Dipakai pada blok tanda tangan Mengetahui & Menyetujui di template cetak.
    */
+  const [printSigner, setPrintSigner] = useState({ KNOWING: '', APPROVER: '' });
   const [cutiSigners, setCutiSigners] = useState<
     Array<{
+      id: string;
       role: 'KNOWING' | 'APPROVER';
       name: string;
       nip: string | null;
       position: string | null;
       isDefault: boolean;
       sortOrder: number;
+      preferred: boolean;
     }>
   >([]);
 
   // Status Action Modal State
   const [statusModalOpen, setStatusModalOpen] = useState(false);
-  const [targetStatus, setTargetStatus] = useState<'APPROVED' | 'REJECTED' | 'CANCELLED' | 'DONE'>('DONE');
+  const [targetStatus, setTargetStatus] = useState<'APPROVED' | 'REJECTED' | 'CANCELLED' | 'DONE' | 'ON_PROGRESS'>('DONE');
   const [adminNote, setAdminNote] = useState('');
   const [submittingStatus, setSubmittingStatus] = useState(false);
 
@@ -185,7 +189,7 @@ export default function LeaveRequestDetailPage({
         fetch('/api/auth/me'),
         fetch('/api/holidays'),
         fetch('/api/leave-requests'),
-        fetch('/api/cuti-signers?active=1'),
+        fetch(`/api/cuti-signers?picker=document&requestId=${encodeURIComponent(requestId)}`),
       ]);
 
       const jsonReq = await safeParseJson(resReq);
@@ -207,7 +211,7 @@ export default function LeaveRequestDetailPage({
       if (ownerId) {
         try {
           const jsonQuotas = await safeParseJson(
-            await fetch(`/api/quotas/${ownerId}?year=${requestYear}`)
+            await fetch(`/api/leave-requests/options?userId=${encodeURIComponent(ownerId)}&year=${requestYear}`)
           );
           if (jsonQuotas.success && Array.isArray(jsonQuotas.data)) {
             const map: Record<
@@ -250,19 +254,23 @@ export default function LeaveRequestDetailPage({
                 signer.role === 'KNOWING' || signer.role === 'APPROVER'
             )
             .map((signer: {
+              id: string;
               role: 'KNOWING' | 'APPROVER';
               name: string;
               nip?: string | null;
               position?: string | null;
               isDefault?: boolean;
               sortOrder?: number;
+              preferred: boolean;
             }) => ({
+              id: signer.id,
               role: signer.role,
               name: signer.name,
               nip: signer.nip ?? null,
               position: signer.position ?? null,
               isDefault: signer.isDefault ?? false,
               sortOrder: signer.sortOrder ?? 0,
+              preferred: signer.preferred,
             }))
         );
       }
@@ -339,7 +347,10 @@ export default function LeaveRequestDetailPage({
           const resCalc = await fetch('/api/leave-requests/calculate', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(calcPayload),
+            body: JSON.stringify({
+              ...calcPayload,
+              userId: jsonReq.data.user?.id ?? jsonReq.data.userId,
+            }),
           });
           const jsonCalc = await safeParseJson(resCalc);
           if (jsonCalc.success) {
@@ -411,11 +422,11 @@ export default function LeaveRequestDetailPage({
 
   const startDateStr = requestDetail.startDate.split('T')[0];
   const endDateStr = requestDetail.endDate.split('T')[0];
-  // Dokumen tanda tangan: ADMIN boleh upload ke pengajuan siapa pun, USER hanya
-  // ke pengajuan miliknya; hapus dokumen tetap ADMIN saja (aturan backend sama).
+  // Dokumen tanda tangan: SUPERADMIN boleh upload ke pengajuan siapa pun, USER hanya
+  // ke pengajuan miliknya; hapus dokumen tetap SUPERADMIN saja (aturan backend sama).
   const canUploadSignedDocument =
-    currentUserRole === 'ADMIN' || (!!currentUserId && currentUserId === requestDetail.userId);
-  const canDeleteSignedDocument = currentUserRole === 'ADMIN';
+    currentUserRole === 'SUPERADMIN' || (!!currentUserId && currentUserId === requestDetail.userId);
+  const canDeleteSignedDocument = currentUserRole === 'SUPERADMIN';
   const leaveType = requestDetail.requestTypes?.[0]?.leaveType;
   const userObj = requestDetail.user;
   const detailSegments = requestDetail.segments ?? [];
@@ -621,7 +632,7 @@ export default function LeaveRequestDetailPage({
         {/* Header Bar */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <Link href={currentUserRole === 'ADMIN' ? '/admin/leave-requests' : '/dashboard'}>
+            <Link href={currentUserRole !== 'USER' ? '/admin/leave-requests' : '/dashboard'}>
               <Button variant="outline" size="sm" className="rounded-lg">
                 <ArrowLeft className="w-4 h-4" /> Kembali
               </Button>
@@ -643,7 +654,7 @@ export default function LeaveRequestDetailPage({
           <div className="flex flex-wrap items-center gap-2">
             {/* 1. Edit Data Cuti */}
             {requestDetail.status !== 'CANCELLED' && requestDetail.status !== 'DONE' && (
-              <Link href={currentUserRole === 'ADMIN' ? `/admin/leave-requests/${requestId}/edit` : `/leave-requests/${requestId}/edit`}>
+              <Link href={currentUserRole !== 'USER' ? `/admin/leave-requests/${requestId}/edit` : `/leave-requests/${requestId}/edit`}>
                 <Button variant="outline" size="sm" className="border-indigo-300 text-indigo-700 bg-indigo-50 hover:bg-indigo-100 font-bold">
                   <Edit className="w-4 h-4" /> Edit Data Cuti
                 </Button>
@@ -664,7 +675,35 @@ export default function LeaveRequestDetailPage({
               </Button>
             )}
 
+            {/* 2b. Undone (khusus admin): DONE → Menunggu Persetujuan, kuota dikembalikan */}
+            {requestDetail.status === 'DONE' && currentUserRole === 'SUPERADMIN' && (
+              <Button
+                onClick={() => {
+                  setTargetStatus('ON_PROGRESS');
+                  setStatusModalOpen(true);
+                }}
+                variant="outline"
+                size="sm"
+                className="border-amber-300 text-amber-800 bg-amber-50 hover:bg-amber-100 font-bold"
+              >
+                <RotateCcw className="w-4 h-4" /> Undone
+              </Button>
+            )}
+
             {/* 3. Cetak Detail */}
+            {currentUserRole !== 'USER' && (['KNOWING', 'APPROVER'] as const).map(role => (
+              <label key={role} className="flex items-center gap-1.5 text-xs font-bold text-slate-700">
+                {role === 'KNOWING' ? 'Mengetahui' : 'Menyetujui'}
+                <select
+                  className="h-8 rounded-lg border border-slate-300 bg-white px-2 text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  value={printSigner[role]}
+                  onChange={e => setPrintSigner({ ...printSigner, [role]: e.target.value })}
+                >
+                  <option value="">Otomatis</option>
+                  {cutiSigners.filter(s => s.role === role).map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+                </select>
+              </label>
+            ))}
             <Button onClick={() => window.print()} variant="outline" size="sm" className="font-bold border-slate-300">
               <Printer className="w-4 h-4 text-slate-700" /> Cetak Detail Form Resmi
             </Button>
@@ -731,7 +770,7 @@ export default function LeaveRequestDetailPage({
                 </span>
                 <p className="text-sm font-bold text-slate-800 mt-1 flex items-center gap-1.5">
                   <Shield className="w-3.5 h-3.5 text-indigo-600" />
-                  {userObj.role === 'ADMIN' ? 'HR Admin' : 'Karyawan'}
+                  {userObj.role === 'USER' ? 'Karyawan' : 'HR Admin'}
                   <span className="text-slate-400">•</span>
                   <span className="text-indigo-900">
                     {userObj.gender === 'FEMALE' ? 'Perempuan ♀' : 'Laki-laki ♂'}
@@ -1169,8 +1208,10 @@ export default function LeaveRequestDetailPage({
           const esc = (s: string) => (s || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m] as string));
 
           // ---- Blok tanda tangan: ambil dari Master Penanda Tangan Cuti ----
-          // Default per role menang; kalau belum ada default, pakai baris aktif pertama.
+          // Urutan: penanda tangan yang TERHUBUNG ke pemohon → default role → baris aktif pertama.
           const pickSigner = (role: 'KNOWING' | 'APPROVER') =>
+            cutiSigners.find((s) => s.role === role && s.id === printSigner[role]) ??
+            cutiSigners.find((s) => s.role === role && s.preferred) ??
             cutiSigners.find((s) => s.role === role && s.isDefault) ??
             cutiSigners.find((s) => s.role === role) ??
             null;
@@ -1229,28 +1270,18 @@ export default function LeaveRequestDetailPage({
                   ranges: [{ startDate: startDateStr, endDate: endDateStr }],
                 }));
 
-          const rangeText = (r: { startDate: string; endDate: string }) =>
-            `${formatDate(r.startDate)} - ${formatDate(r.endDate)}`;
-
           /**
-           * Tanda x + tanggal pelaksanaan untuk satu baris jenis cuti.
-           * Bila satu jenis dipakai di beberapa rentang, semua rentang ditulis dalam satu sel
-           * (mis. "01/10/2026 - 03/10/2026; 10/10/2026 - 11/10/2026").
+           * Tanda x + daftar rentang tanggal untuk satu baris jenis cuti.
+           * Tiap rentang jadi satu baris Mulai/Sampai sendiri (urut tanggal mulai);
+           * kolom x dan nama jenis cuti di-merge (rowspan) dari baris pertama.
            */
           const dateCells = (predicate: (name: string) => boolean) => {
             const ranges = usedTypes
               .filter((t) => predicate(t.name.toLowerCase()))
-              .flatMap((t) => t.ranges);
-            if (ranges.length === 0) return { mark: '', mulai: '', sampai: '', combined: '' };
-            if (ranges.length === 1) {
-              return {
-                mark: 'x',
-                mulai: formatDate(ranges[0].startDate),
-                sampai: formatDate(ranges[0].endDate),
-                combined: '',
-              };
-            }
-            return { mark: 'x', mulai: '', sampai: '', combined: ranges.map(rangeText).join('; ') };
+              .flatMap((t) => t.ranges)
+              .sort((a, b) => a.startDate.localeCompare(b.startDate))
+              .map((r) => ({ mulai: formatDate(r.startDate), sampai: formatDate(r.endDate) }));
+            return { mark: ranges.length > 0 ? 'x' : '', ranges };
           };
 
           const inc = (match: string) => (name: string) => name.includes(match);
@@ -1285,11 +1316,25 @@ export default function LeaveRequestDetailPage({
           const dCell = `${c}width:105px;text-align:center;padding:2px;font-size:9px;vertical-align:middle;`;
           const mCell = `${c}width:105px;padding:3px;text-align:center;font-size:10px;background-color:#002060;color:#fff;font-weight:bold;-webkit-print-color-adjust:exact;print-color-adjust:exact;vertical-align:middle;`;
 
-          // Baris tabel: satu sel tanggal bila hanya 1 rentang, sel gabungan (colspan) bila beberapa rentang.
-          const rowHtml = (r: { mark: string; label: string; mulai: string; sampai: string; combined: string }) =>
-            r.combined
-              ? `<tr style="height:20px"><td style="${xCell}">${r.mark || '&nbsp;'}</td><td style="${tCell}">${r.label}</td><td colspan="2" style="${dCell}width:auto">${r.combined}</td></tr>`
-              : `<tr style="height:20px"><td style="${xCell}">${r.mark || '&nbsp;'}</td><td style="${tCell}">${r.label}</td><td style="${dCell}">${r.mulai || '&nbsp;'}</td><td style="${dCell}">${r.sampai || '&nbsp;'}</td></tr>`;
+          // Satu baris per rentang tanggal. Kolom x & jenis cuti di-merge (rowspan) bila
+          // jenis yang sama punya beberapa rentang.
+          const rowHtml = (r: {
+            mark: string;
+            label: string;
+            ranges: Array<{ mulai: string; sampai: string }>;
+          }) => {
+            const ranges = r.ranges.length > 0 ? r.ranges : [{ mulai: '', sampai: '' }];
+            const span = ranges.length > 1 ? ` rowspan="${ranges.length}"` : '';
+            return ranges
+              .map((range, i) => {
+                const lead =
+                  i === 0
+                    ? `<td${span} style="${xCell}">${r.mark || '&nbsp;'}</td><td${span} style="${tCell}">${r.label}</td>`
+                    : '';
+                return `<tr style="height:20px">${lead}<td style="${dCell}">${range.mulai || '&nbsp;'}</td><td style="${dCell}">${range.sampai || '&nbsp;'}</td></tr>`;
+              })
+              .join('');
+          };
 
           const cutiRowsHtml = cutiRows.map(rowHtml).join('');
           const izinRowsHtml = izinRows.map(rowHtml).join('');
@@ -1466,6 +1511,8 @@ export default function LeaveRequestDetailPage({
         title={
           targetStatus === 'DONE'
             ? '🔵 Tandai Pengajuan Selesai (DONE)'
+            : targetStatus === 'ON_PROGRESS'
+            ? '↩️ Undone Pengajuan Selesai'
             : targetStatus === 'APPROVED'
             ? '✅ Setujui Pengajuan Cuti'
             : targetStatus === 'REJECTED'
@@ -1475,10 +1522,17 @@ export default function LeaveRequestDetailPage({
         description="Pembaruan status pengajuan cuti"
       >
         <div className="space-y-4 text-xs">
-          <p className="font-semibold text-slate-700">
-            Apakah Anda yakin ingin mengubah status pengajuan cuti ini menjadi{' '}
-            <strong className="text-indigo-950 uppercase font-black">{targetStatus}</strong>?
-          </p>
+          {targetStatus === 'ON_PROGRESS' ? (
+            <p className="font-semibold text-slate-700">
+              Status akan kembali ke <strong className="text-indigo-950 font-black">Menunggu Persetujuan</strong> dan
+              kuota cuti yang terpotong dikembalikan. Lanjutkan?
+            </p>
+          ) : (
+            <p className="font-semibold text-slate-700">
+              Apakah Anda yakin ingin mengubah status pengajuan cuti ini menjadi{' '}
+              <strong className="text-indigo-950 uppercase font-black">{targetStatus}</strong>?
+            </p>
+          )}
 
           <div>
             <label className="block font-bold text-slate-700 mb-1">Catatan (Opsional)</label>
@@ -1502,6 +1556,8 @@ export default function LeaveRequestDetailPage({
               className={
                 targetStatus === 'DONE'
                   ? 'bg-blue-600 hover:bg-blue-700 text-white font-bold'
+                  : targetStatus === 'ON_PROGRESS'
+                  ? 'bg-amber-600 hover:bg-amber-700 text-white font-bold'
                   : targetStatus === 'APPROVED'
                   ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
                   : 'bg-rose-600 hover:bg-rose-700 text-white'

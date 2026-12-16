@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { useSpklAccess } from '@/components/spkl/SpklAccess';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { SpklStatusBadge } from '@/components/spkl/SpklStatusBadge';
@@ -80,6 +81,7 @@ interface SummaryState {
 }
 
 export default function SpklListPage() {
+  const access = useSpklAccess();
   const [items, setItems] = useState<SpklListItem[]>([]);
   const [pagination, setPagination] = useState<SpklPagination>({
     page: 1,
@@ -246,11 +248,11 @@ export default function SpklListPage() {
             </p>
           </div>
         </div>
-        <Link href="/spkl/create">
+        {access.write && <Link href="/spkl/create">
           <Button size="md" className="font-bold">
             <Plus className="w-4 h-4" /> Buat SPKL
           </Button>
-        </Link>
+        </Link>}
       </div>
 
       {actionMsg && (
@@ -443,11 +445,11 @@ export default function SpklListPage() {
                           ? 'Tidak ada SPKL yang cocok dengan filter. Coba reset filter.'
                           : 'SPKL dipakai untuk menugaskan kerja lembur pekerja alih daya.'}
                       </p>
-                      <Link href="/spkl/create" className="mt-1">
+                      {access.write && <Link href="/spkl/create" className="mt-1">
                         <Button size="sm">
                           <Plus className="w-4 h-4" /> Buat SPKL
                         </Button>
-                      </Link>
+                      </Link>}
                     </div>
                   </td>
                 </tr>
@@ -508,7 +510,7 @@ export default function SpklListPage() {
                           >
                             <Eye className="w-4 h-4" />
                           </Link>
-                          {canEdit && (
+                          {access.write && (access.decide || item.requesterId === access.id) && canEdit && (
                             <Link
                               href={`/spkl/${item.id}/edit`}
                               title="Edit SPKL"
@@ -526,7 +528,7 @@ export default function SpklListPage() {
                           >
                             <Printer className="w-4 h-4" />
                           </Link>
-                          {canCancel && (
+                          {access.write && (access.decide || item.requesterId === access.id) && canCancel && (
                             <button
                               type="button"
                               onClick={() => handleCancel(item)}

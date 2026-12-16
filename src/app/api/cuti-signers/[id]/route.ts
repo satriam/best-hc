@@ -1,3 +1,4 @@
+import { scopedPermission } from '@/lib/admin-permissions';
 import { NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth';
 import {
@@ -15,7 +16,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   }
 
   const { id } = await params;
-  const signer = await getCutiSignerById(id);
+  const signer = await getCutiSignerById(id, session);
 
   if (!signer) {
     return NextResponse.json(
@@ -24,7 +25,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     );
   }
 
-  if (!signer.isActive && session.role !== 'ADMIN') {
+  if (!signer.isActive && !scopedPermission(session, 'SIGNER_VIEW')) {
     return NextResponse.json({ success: false, message: 'Forbidden' }, { status: 403 });
   }
 
@@ -33,7 +34,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
 
 async function handleUpdate(request: Request, paramsPromise: Promise<{ id: string }>) {
   const session = await getSession();
-  if (!session || session.role !== 'ADMIN') {
+  if (!session || !scopedPermission(session, 'SIGNER_UPDATE')) {
     return NextResponse.json({ success: false, message: 'Forbidden: Admin only' }, { status: 403 });
   }
 
@@ -44,7 +45,7 @@ async function handleUpdate(request: Request, paramsPromise: Promise<{ id: strin
     const body = text && text.trim().length > 0 ? JSON.parse(text) : {};
     const validated = updateCutiSignerSchema.parse(body);
 
-    const updated = await updateCutiSigner(id, validated);
+    const updated = await updateCutiSigner(id, validated, session);
 
     return NextResponse.json({
       success: true,
@@ -66,17 +67,17 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   return handleUpdate(request, params);
 }
 
-/** DELETE — ADMIN only. */
+/** DELETE — SUPERADMIN only. */
 export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const session = await getSession();
-  if (!session || session.role !== 'ADMIN') {
+  if (!session || !scopedPermission(session, 'SIGNER_DELETE')) {
     return NextResponse.json({ success: false, message: 'Forbidden: Admin only' }, { status: 403 });
   }
 
   const { id } = await params;
 
   try {
-    await deleteCutiSigner(id);
+    await deleteCutiSigner(id, session);
 
     return NextResponse.json({
       success: true,

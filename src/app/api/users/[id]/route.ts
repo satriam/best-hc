@@ -1,77 +1,35 @@
-import { NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth';
-import { getUserById, updateUser, deleteUser } from '@/services/user.service';
+import { getUserById, updateUser, deleteUser, loadUserAccess } from '@/services/user.service';
 import { updateUserSchema } from '@/schemas/user.schema';
-import { normalizeError } from '@/lib/api-error';
+import { userError } from '../response';
 
-export async function GET(
-  request: Request,
-  { params }: { params: Promise<{ id: string }> }
-) {
+type Context = { params: Promise<{ id: string }> };
+export async function GET(_: Request, { params }: Context) {
   const session = await getSession();
-  if (!session) {
-    return NextResponse.json({ success: false, message: 'Unauthorized' }, { status: 401 });
-  }
-
+  if (!session) return userError(401);
   const { id } = await params;
-  if (session.role !== 'ADMIN' && session.id !== id) {
-    return NextResponse.json({ success: false, message: 'Forbidden' }, { status: 403 });
-  }
-
-  const user = await getUserById(id);
-  if (!user) {
-    return NextResponse.json({ success: false, message: 'User tidak ditemukan' }, { status: 404 });
-  }
-
-  return NextResponse.json({ success: true, data: user });
+  try {
+    if (session.role === 'USER' && session.id !== id) return userError(403);
+    const actor = session.role === 'USER' ? undefined : await loadUserAccess(session.id, 'USER_VIEW');
+    const data = await getUserById(id, actor);
+    return data ? Response.json({ success: true, data }) : userError(404);
+  } catch (error) { return userError(error); }
 }
 
-export async function PUT(
-  request: Request,
-  { params }: { params: Promise<{ id: string }> }
-) {
+export async function PUT(request: Request, { params }: Context) {
   const session = await getSession();
-  if (!session || session.role !== 'ADMIN') {
-    return NextResponse.json({ success: false, message: 'Forbidden' }, { status: 403 });
-  }
-
-  const { id } = await params;
-
+  if (!session) return userError(401);
   try {
-    const body = await request.json();
-    const validated = updateUserSchema.parse(body);
-
-    const updated = await updateUser(id, validated);
-    return NextResponse.json({
-      success: true,
-      message: 'User berhasil diperbarui',
-      data: updated,
-    });
-  } catch (error: unknown) {
-    const { message, issues } = normalizeError(error, 'Gagal memperbarui user');
-    return NextResponse.json({ success: false, message, issues }, { status: 400 });
-  }
+    const data = await updateUser(session.id, (await params).id, updateUserSchema.parse(await request.json()));
+    return Response.json({ success: true, data });
+  } catch (error) { return userError(error); }
 }
 
-export async function DELETE(
-  request: Request,
-  { params }: { params: Promise<{ id: string }> }
-) {
+export async function DELETE(_: Request, { params }: Context) {
   const session = await getSession();
-  if (!session || session.role !== 'ADMIN') {
-    return NextResponse.json({ success: false, message: 'Forbidden' }, { status: 403 });
-  }
-
-  const { id } = await params;
-
+  if (!session) return userError(401);
   try {
-    await deleteUser(id);
-    return NextResponse.json({
-      success: true,
-      message: 'User berhasil dihapus',
-    });
-  } catch (error: unknown) {
-    const { message, issues } = normalizeError(error, 'Gagal menghapus user');
-    return NextResponse.json({ success: false, message, issues }, { status: 400 });
-  }
+    await deleteUser(session.id, (await params).id);
+    return Response.json({ success: true });
+  } catch (error) { return userError(error); }
 }

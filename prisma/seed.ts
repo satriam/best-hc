@@ -33,7 +33,7 @@ async function main() {
       name: 'Admin HCM',
       email: 'admin@besthcm.com',
       password: hashedPasswordAdmin,
-      role: Role.ADMIN,
+      role: Role.SUPERADMIN,
       gender: Gender.MALE,
       quota: {
         create: {

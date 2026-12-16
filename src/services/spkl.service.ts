@@ -1,3 +1,4 @@
+import { canAccessUnit, scopedPermission, unitFilter, type AdminActor } from '@/lib/admin-permissions';
 import { prisma } from '@/lib/db';
 import { Prisma, Role, SpklSignerRole, SpklStatus, SpklType } from '@prisma/client';
 import {
@@ -19,13 +20,22 @@ import {
 import { getSignerIdsForUser } from '@/services/spkl-signer.service';
 
 /** Aktor yang sedang memanggil API (dari JWT session). */
-export interface SpklActor {
+export interface SpklActor extends AdminActor {
   id: string;
   role: Role;
 }
 
+export function requesterScope(actor: SpklActor, write: boolean, key: 'SPKL_UPDATE' | 'SPKL_DELETE' = 'SPKL_UPDATE') {
+  if (actor.role !== Role.ADMIN) return {};
+  const permission = write ? key : 'SPKL_VIEW';
+  if (!scopedPermission(actor, permission)) throw new Error('Forbidden');
+  const units = unitFilter(actor, permission);
+  const user = { deletedAt: null, ...units };
+  return { requester: user, ...units, items: { every: { userId: { not: null }, user } } };
+}
+
 export interface SpklFilterOptions {
-  /** ADMIN: semua; USER: dipaksa ke id sendiri oleh route handler. */
+  /** SUPERADMIN: semua; USER: dipaksa ke id sendiri oleh route handler. */
   userId?: string;
   /**
    * Signer APPROVER yang terhubung ke user pemanggil. SPKL dengan `approverId`
@@ -52,13 +62,7 @@ const signerSummary = {
   position: true,
   department: true,
   workUnit: true,
-  users: {
-    select: {
-      id: true,
-      userId: true,
-      user: { select: { id: true, name: true, email: true } },
-    },
-  },
+
 } satisfies Prisma.SpklSignerSelect;
 
 const spklDetailInclude = {
@@ -89,20 +93,7 @@ function decimalToNumber(value: Prisma.Decimal | number | string | null | undefi
  * (untuk pengecekan cepat di klien).
  */
 function serializeSignerSummary(signer: SignerSummaryRow) {
-  const users = signer.users
-    .map((link) => ({
-      id: link.id,
-      userId: link.user.id,
-      name: link.user.name,
-      email: link.user.email,
-    }))
-    .sort((a, b) => a.name.localeCompare(b.name));
-
-  return {
-    ...signer,
-    users,
-    userIdList: users.map((user) => user.userId),
-  };
+  return signer;
 }
 
 /** Ubah Decimal Prisma menjadi number agar JSON API enak dipakai UI. */
@@ -161,7 +152,7 @@ const DEFAULT_COMPANY = 'PT Bukit Energi Servis Terpadu';
  * Tentukan user yang diwakili tiap baris rincian lalu isi NIK/nama/jabatan
  * otomatis dari data user. Aturan (hasil revisi user):
  *
- * - **ADMIN**: `userId` opsional. Diisi → auto-isi dari `User` (nip/name/position);
+ * - **SUPERADMIN**: `userId` opsional. Diisi → auto-isi dari `User` (nip/name/position);
  *   kosong → baris murni manual (pekerja alih daya yang tidak punya akun).
  * - **USER biasa**: nilai `userId` dari body TIDAK dipercaya. Kalau body mengirim
  *   id user lain → 403. Kalau kosong → server memakai user yang login sebagai
@@ -171,7 +162,7 @@ const DEFAULT_COMPANY = 'PT Bukit Energi Servis Terpadu';
  * - Baris yang seluruh field-nya manual tidak ditautkan ke user (jejak tetap bersih).
  */
 async function resolveItemWorkers(items: SpklItemInput[], actor: SpklActor): Promise<SpklItemInput[]> {
-  const isAdmin = actor.role === Role.ADMIN;
+  const isAdmin = scopedPermission(actor, 'SPKL_MANAGE');
   const requestedIds = items.map((item) => item.userId?.trim() || null);
 
   if (!isAdmin) {
@@ -181,13 +172,14 @@ async function resolveItemWorkers(items: SpklItemInput[], actor: SpklActor): Pro
     }
   }
 
-  // Sumber auto-isi per baris: id dari body (ADMIN) atau user yang login (USER).
+  // Sumber auto-isi per baris: id dari body (SUPERADMIN) atau user yang login (USER).
   const sourceIds = requestedIds.map((id) => (isAdmin ? id : actor.id));
   const uniqueIds = Array.from(new Set(sourceIds.filter((id): id is string => Boolean(id))));
 
+  if (actor.role === Role.ADMIN && requestedIds.includes(null)) throw new Error('Pilih karyawan untuk setiap baris');
   const users = uniqueIds.length
     ? await prisma.user.findMany({
-        where: { id: { in: uniqueIds }, deletedAt: null },
+        where: { id: { in: uniqueIds }, deletedAt: null, ...(actor.role === Role.ADMIN ? { role: Role.USER, ...unitFilter(actor, 'SPKL_MANAGE') } : {}) },
         select: { id: true, name: true, nip: true, position: true },
       })
     : [];
@@ -284,7 +276,7 @@ export function normalizeSpklItems(items: SpklItemInput[]): NormalizedItem[] {
   });
 }
 
-async function getActiveSigner(id: string, role: SpklSignerRole, label: string) {
+async function getActiveSigner(actor: SpklActor, id: string, role: SpklSignerRole, label: string) {
   const signer = await prisma.spklSigner.findUnique({
     where: { id },
     select: { id: true, role: true, isActive: true, name: true, workUnit: true },
@@ -297,6 +289,7 @@ async function getActiveSigner(id: string, role: SpklSignerRole, label: string) 
     );
   }
   if (!signer.isActive) throw new Error(`${label} ${signer.name} sudah tidak aktif`);
+  if (actor.role === Role.ADMIN && !scopedPermission(actor, 'SPKL_MANAGE')) throw new Error('Forbidden');
 
   return signer;
 }
@@ -406,11 +399,11 @@ function isUniqueConstraintError(error: unknown): boolean {
   );
 }
 
-export async function getSpkls(options: SpklFilterOptions = {}) {
+export async function getSpkls(actor: SpklActor, options: SpklFilterOptions = {}) {
   const page = Math.max(1, options.page ?? 1);
   const limit = Math.min(100, Math.max(1, options.limit ?? 10));
 
-  const where: Prisma.SpklWhereInput = { deletedAt: null };
+  const where: Prisma.SpklWhereInput = { deletedAt: null, ...requesterScope(actor, false) };
   const and: Prisma.SpklWhereInput[] = [];
 
   // Kepemilikan: milik sendiri ATAU SPKL yang penyetujunya terhubung ke user ini.
@@ -430,7 +423,7 @@ export async function getSpkls(options: SpklFilterOptions = {}) {
     const range: Prisma.DateTimeFilter = {};
     if (options.from) range.gte = parseWorkDate(options.from);
     if (options.to) range.lte = parseWorkDate(options.to);
-    where.items = { some: { workDate: range } };
+    and.push({ items: { some: { workDate: range } } });
   }
 
   if (options.createdFrom || options.createdTo) {
@@ -477,15 +470,15 @@ export async function getSpkls(options: SpklFilterOptions = {}) {
   };
 }
 
-export async function getSpklById(id: string, actor?: SpklActor) {
+export async function getSpklById(id: string, actor: SpklActor) {
   const spkl = await prisma.spkl.findFirst({
-    where: { id, deletedAt: null },
+    where: { id, deletedAt: null, ...requesterScope(actor, false) },
     include: spklDetailInclude,
   });
 
   if (!spkl) return null;
 
-  if (actor && actor.role !== Role.ADMIN) {
+  if (actor.role === Role.USER) {
     const isOwner = spkl.requesterId === actor.id;
     const isApprover =
       !isOwner && (await getSignerIdsForUser(actor.id)).includes(spkl.approverId);
@@ -499,23 +492,25 @@ export async function getSpklById(id: string, actor?: SpklActor) {
 
 export interface CreateSpklOptions {
   strict?: boolean;
-  /** ADMIN boleh membuat atas nama user lain. */
+  /** SUPERADMIN boleh membuat atas nama user lain. */
   requesterId?: string;
 }
 
 export async function createSpkl(actor: SpklActor, input: CreateSpklInput, options: CreateSpklOptions = {}) {
   const requesterId =
-    actor.role === Role.ADMIN && options.requesterId ? options.requesterId : actor.id;
+    actor.role !== Role.USER && options.requesterId ? options.requesterId : actor.id;
+  const requesterFilter = actor.role === Role.ADMIN ? { ...unitFilter(actor, 'SPKL_MANAGE'), role: Role.USER } : {};
+
 
   const requester = await prisma.user.findFirst({
-    where: { id: requesterId, deletedAt: null },
+    where: { id: requesterId, deletedAt: null, ...requesterFilter },
     select: { id: true },
   });
   if (!requester) throw new Error('User pembuat SPKL tidak ditemukan');
 
-  const pic = await getActiveSigner(input.picId, SpklSignerRole.PIC, 'PIC (Yang Menugaskan)');
+  const pic = await getActiveSigner(actor, input.picId, SpklSignerRole.PIC, 'PIC (Yang Menugaskan)');
   const approver = await getActiveSigner(
-    input.approverId,
+    actor, input.approverId,
     SpklSignerRole.APPROVER,
     'Penyetuju (Yang Menyetujui)'
   );
@@ -526,6 +521,7 @@ export async function createSpkl(actor: SpklActor, input: CreateSpklInput, optio
   const warnings = await runPp35Validation(requesterId, input.type, items, { strict: options.strict });
 
   const workUnit = input.workUnit?.trim() || pic.workUnit || null;
+  if (actor.role === Role.ADMIN && !canAccessUnit(actor, workUnit)) throw new Error('Forbidden: satker SPKL');
   const status = input.submit ? SpklStatus.ON_PROGRESS : SpklStatus.DRAFT;
 
   const year = new Date().getUTCFullYear();
@@ -596,13 +592,13 @@ export async function updateSpkl(
   options: UpdateSpklOptions = {}
 ) {
   const existing = await prisma.spkl.findFirst({
-    where: { id, deletedAt: null },
+    where: { id, deletedAt: null, ...requesterScope(actor, true) },
     include: spklDetailInclude,
   });
 
   if (!existing) throw new Error('SPKL tidak ditemukan');
 
-  if (actor.role !== Role.ADMIN && existing.requesterId !== actor.id) {
+  if (actor.role === Role.USER && existing.requesterId !== actor.id) {
     throw new Error('Forbidden: hanya pembuat atau admin yang boleh mengubah SPKL ini');
   }
 
@@ -612,13 +608,14 @@ export async function updateSpkl(
     );
   }
 
+  if (actor.role === Role.ADMIN && input.workUnit !== undefined && !canAccessUnit(actor, input.workUnit)) throw new Error('Forbidden: satker SPKL');
   const type = input.type ?? existing.type;
 
-  if (input.picId && input.picId !== existing.picId) {
-    await getActiveSigner(input.picId, SpklSignerRole.PIC, 'PIC (Yang Menugaskan)');
+  if (input.picId) {
+    await getActiveSigner(actor, input.picId, SpklSignerRole.PIC, 'PIC (Yang Menugaskan)');
   }
-  if (input.approverId && input.approverId !== existing.approverId) {
-    await getActiveSigner(input.approverId, SpklSignerRole.APPROVER, 'Penyetuju (Yang Menyetujui)');
+  if (input.approverId) {
+    await getActiveSigner(actor, input.approverId, SpklSignerRole.APPROVER, 'Penyetuju (Yang Menyetujui)');
   }
 
   const items = input.items ? normalizeSpklItems(await resolveItemWorkers(input.items, actor)) : null;
@@ -642,7 +639,7 @@ export async function updateSpkl(
     }
 
     return tx.spkl.update({
-      where: { id: existing.id },
+      where: { id: existing.id, deletedAt: null, status: existing.status, ...requesterScope(actor, true) },
       data: {
         ...(input.picId ? { picId: input.picId } : {}),
         ...(input.approverId ? { approverId: input.approverId } : {}),
@@ -680,23 +677,23 @@ export async function updateSpkl(
 
 export async function updateSpklStatus(id: string, actor: SpklActor, input: UpdateSpklStatusInput) {
   const existing = await prisma.spkl.findFirst({
-    where: { id, deletedAt: null },
+    where: { id, deletedAt: null, ...requesterScope(actor, true) },
     include: spklDetailInclude,
   });
 
   if (!existing) throw new Error('SPKL tidak ditemukan');
 
   const isOwner = existing.requesterId === actor.id;
-  const isAdmin = actor.role === Role.ADMIN;
+  const isAdmin = scopedPermission(actor, 'SPKL_MANAGE');
 
   const nextStatus = input.status;
 
   if (nextStatus === SpklStatus.APPROVED || nextStatus === SpklStatus.REJECTED) {
-    // Permintaan user: SELAIN ADMIN tidak boleh menyetujui/menolak SPKL.
+    // Permintaan user: SELAIN SUPERADMIN tidak boleh menyetujui/menolak SPKL.
     // Logika lama "user yang terhubung ke master APPROVER ikut boleh" sengaja
     // dihapus (kartu t_5ed82b41 bagian D). Hak MELIHAT SPKL milik approver
     // tetap dipertahankan di getSpkls()/getSpklById().
-    if (!isAdmin) {
+  if (!isAdmin) {
       throw new Error('Forbidden: hanya Admin yang dapat menyetujui atau menolak SPKL');
     }
     if (existing.status === SpklStatus.CANCELLED) {
@@ -715,7 +712,7 @@ export async function updateSpklStatus(id: string, actor: SpklActor, input: Upda
   }
 
   const updated = await prisma.spkl.update({
-    where: { id: existing.id },
+    where: { id: existing.id, deletedAt: null, status: existing.status, ...requesterScope(actor, true) },
     data: {
       status: nextStatus,
       ...(nextStatus === SpklStatus.APPROVED
@@ -733,13 +730,13 @@ export async function updateSpklStatus(id: string, actor: SpklActor, input: Upda
 
 export async function deleteSpkl(id: string, actor: SpklActor) {
   const existing = await prisma.spkl.findFirst({
-    where: { id, deletedAt: null },
+    where: { id, deletedAt: null, ...requesterScope(actor, true, 'SPKL_DELETE') },
     select: { id: true, requesterId: true, status: true },
   });
 
   if (!existing) throw new Error('SPKL tidak ditemukan');
 
-  if (actor.role !== Role.ADMIN && existing.requesterId !== actor.id) {
+  if (actor.role === Role.USER && existing.requesterId !== actor.id) {
     throw new Error('Forbidden: hanya pembuat atau admin yang boleh menghapus SPKL ini');
   }
 
@@ -748,7 +745,7 @@ export async function deleteSpkl(id: string, actor: SpklActor) {
   }
 
   await prisma.spkl.update({
-    where: { id: existing.id },
+    where: { id: existing.id, deletedAt: null, status: existing.status, ...requesterScope(actor, true, 'SPKL_DELETE') },
     data: { deletedAt: new Date() },
   });
 

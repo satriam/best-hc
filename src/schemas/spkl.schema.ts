@@ -18,7 +18,7 @@ export const spklItemSchema = z.object({
   /**
    * User akun yang diwakili baris ini. Kalau diisi, server mengisi otomatis
    * NIK/nama/jabatan dari data user (field manual tetap menang bila diisi).
-   * ADMIN: opsional. USER biasa: dipaksa ke user yang login (lihat service).
+   * SUPERADMIN: opsional. USER biasa: dipaksa ke user yang login (lihat service).
    */
   userId: z.string().uuid('ID user tidak valid').optional().nullable(),
   /** Wajib diisi bila `userId` kosong; boleh kosong bila diisi dari data user. */
@@ -45,7 +45,7 @@ export const createSpklSchema = z.object({
   /** true → status awal ON_PROGRESS, selain itu DRAFT. */
   submit: z.boolean().optional().default(false),
   items: z.array(spklItemSchema).min(1, 'Minimal 1 baris pekerja'),
-  /** ADMIN boleh membuat atas nama user lain. */
+  /** SUPERADMIN boleh membuat atas nama user lain. */
   userId: z.string().uuid('ID karyawan tidak valid').optional(),
 });
 

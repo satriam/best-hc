@@ -93,7 +93,9 @@ interface CalcResult {
   totalDays: number;
   segments: CalcSegment[];
   holidaysInRange: HolidayDetail[];
+  /** NON_SHIFT: hari Sabtu/Minggu. SHIFT: hari libur roster. */
   weekendDaysCount: number;
+  workType: 'SHIFT' | 'NON_SHIFT';
 }
 
 const EMPTY_CALC: CalcResult = {
@@ -101,6 +103,7 @@ const EMPTY_CALC: CalcResult = {
   segments: [],
   holidaysInRange: [],
   weekendDaysCount: 0,
+  workType: 'NON_SHIFT',
 };
 
 const formSchema = z.object({
@@ -163,6 +166,8 @@ export default function CreateLeaveRequestPage() {
   const [isAdmin, setIsAdmin] = useState(false);
   const [users, setUsers] = useState<UserOption[]>([]);
   const [selectedUserId, setSelectedUserId] = useState<string>('');
+  /** Admin: pengajuan untuk diri sendiri atau orang lain ('' = belum dijawab). */
+  const [applyFor, setApplyFor] = useState<'' | 'self' | 'other'>('');
   const [currentUserId, setCurrentUserId] = useState<string>('');
   const [typeQuotas, setTypeQuotas] = useState<
     Record<string, { totalQuota: number; usedQuota: number }>
@@ -190,7 +195,7 @@ export default function CreateLeaveRequestPage() {
     },
   });
 
-  // Fetch Leave Types, User Quota, User Gender, All Holidays (and user list for ADMIN)
+  // Fetch Leave Types, User Quota, User Gender, All Holidays (and user list for SUPERADMIN)
   useEffect(() => {
     async function fetchData() {
       try {
@@ -204,7 +209,7 @@ export default function CreateLeaveRequestPage() {
         const jsonMe = await safeParseJson(resMe);
         const jsonHolidays = await safeParseJson(resHolidays);
 
-        const admin = !!(jsonMe.success && jsonMe.data && jsonMe.data.role === 'ADMIN');
+        const admin = !!(jsonMe.success && jsonMe.data && jsonMe.data.role !== 'USER');
         setIsAdmin(admin);
 
         if (jsonMe.success && jsonMe.data) {
@@ -215,7 +220,7 @@ export default function CreateLeaveRequestPage() {
         }
 
         if (admin) {
-          const jsonUsers = await safeParseJson(await fetch('/api/users'));
+          const jsonUsers = await safeParseJson(await fetch('/api/leave-requests/options'));
           if (jsonUsers.success && Array.isArray(jsonUsers.data)) {
             setUsers(jsonUsers.data);
           }
@@ -256,7 +261,7 @@ export default function CreateLeaveRequestPage() {
   }, []);
 
   // Fetch existing leave requests to mark booked dates.
-  // ADMIN sees the selected user's requests; regular users see their own.
+  // SUPERADMIN sees the selected user's requests; regular users see their own.
   useEffect(() => {
     async function fetchBookedDates() {
       if (isAdmin && !selectedUserId) {
@@ -312,7 +317,7 @@ export default function CreateLeaveRequestPage() {
     fetchBookedDates();
   }, [isAdmin, selectedUserId]);
 
-  // Gender yang dipakai untuk peringatan cuti khusus: mengikuti karyawan terpilih bila ADMIN.
+  // Gender yang dipakai untuk peringatan cuti khusus: mengikuti karyawan terpilih bila SUPERADMIN.
   const effectiveGender: 'MALE' | 'FEMALE' =
     isAdmin ? users.find((u) => u.id === selectedUserId)?.gender ?? userGender : userGender;
 
@@ -335,7 +340,7 @@ export default function CreateLeaveRequestPage() {
 
       try {
         const json = await safeParseJson(
-          await fetch(`/api/quotas/${targetId}?year=${quotaYear}`)
+          await fetch(`/api/leave-requests/options?userId=${encodeURIComponent(targetId)}&year=${quotaYear}`)
         );
         if (!json.success || !Array.isArray(json.data)) return;
 
@@ -375,6 +380,7 @@ export default function CreateLeaveRequestPage() {
               startDate: s.startDate,
               endDate: s.endDate,
             })),
+            ...(isAdmin && selectedUserId ? { userId: selectedUserId } : {}),
           }),
         });
 
@@ -385,6 +391,7 @@ export default function CreateLeaveRequestPage() {
             segments: Array.isArray(json.segments) ? json.segments : [],
             holidaysInRange: Array.isArray(json.holidaysInRange) ? json.holidaysInRange : [],
             weekendDaysCount: json.weekendDaysCount ?? 0,
+            workType: json.workType === 'SHIFT' ? 'SHIFT' : 'NON_SHIFT',
           });
         }
       } catch (err) {
@@ -398,7 +405,7 @@ export default function CreateLeaveRequestPage() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [segments]);
+  }, [segments, isAdmin, selectedUserId]);
 
   const segCalc = (index: number): CalcSegment | undefined =>
     calc.segments.find((s) => s.index === index);
@@ -530,7 +537,7 @@ export default function CreateLeaveRequestPage() {
     setErrorMsg(null);
 
     if (isAdmin && !selectedUserId) {
-      setErrorMsg('Silakan pilih karyawan yang akan diajukan cuti terlebih dahulu.');
+      setErrorMsg(applyFor ? 'Silakan pilih karyawan yang akan diajukan cuti terlebih dahulu.' : 'Pilih dulu: pengajuan untuk diri sendiri atau orang lain.');
       return;
     }
 
@@ -650,14 +657,41 @@ export default function CreateLeaveRequestPage() {
       {/* Main Full Width Form Card */}
       <Card className="w-full p-6 md:p-8 border border-slate-200 shadow-sm">
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-8 w-full">
-          {/* Section 0: Pilih Karyawan (ADMIN only) */}
+          {/* Section 0: Pilih Karyawan (SUPERADMIN only) */}
           {isAdmin && (
             <div className="w-full p-5 rounded-xl bg-amber-50/80 border border-amber-200 space-y-2">
-              <label className="block text-sm font-bold text-slate-900">
-                0. Pilih Karyawan <span className="text-rose-500">*</span>
-              </label>
+              <fieldset className="space-y-2">
+                <legend className="block text-sm font-bold text-slate-900">
+                  0. Pengajuan ini untuk siapa? <span className="text-rose-500">*</span>
+                </legend>
+                <div className="flex flex-wrap gap-2">
+                  {([['self', 'Diri sendiri'], ['other', 'Orang lain']] as const).map(([value, label]) => (
+                    <label
+                      key={value}
+                      className={`cursor-pointer rounded-lg border px-4 py-2 text-sm font-semibold transition-colors ${
+                        applyFor === value ? 'border-amber-500 bg-amber-100 text-amber-900' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="apply-for"
+                        value={value}
+                        checked={applyFor === value}
+                        onChange={() => {
+                          setApplyFor(value);
+                          setSelectedUserId(value === 'self' ? currentUserId : '');
+                        }}
+                        className="sr-only"
+                      />
+                      {label}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+              {applyFor === 'other' && (
+                <>
               <p className="text-xs text-slate-500">
-                Anda login sebagai Admin. Pengajuan cuti ini akan dibuat atas nama karyawan yang dipilih.
+                Pengajuan cuti ini akan dibuat atas nama karyawan yang dipilih.
               </p>
               <select
                 value={selectedUserId}
@@ -671,6 +705,8 @@ export default function CreateLeaveRequestPage() {
                   </option>
                 ))}
               </select>
+                </>
+              )}
             </div>
           )}
 
@@ -731,7 +767,8 @@ export default function CreateLeaveRequestPage() {
                             <span className="hidden sm:inline text-[11px] font-semibold text-slate-500">
                               {holidaysCount > 0 && `${holidaysCount} libur nasional`}
                               {holidaysCount > 0 && weekendCount > 0 && ' · '}
-                              {weekendCount > 0 && `${weekendCount} akhir pekan`}
+                              {weekendCount > 0 &&
+                                `${weekendCount} ${calc.workType === 'SHIFT' ? 'libur roster' : 'akhir pekan'}`}
                             </span>
                           )}
                           <button
@@ -956,14 +993,17 @@ export default function CreateLeaveRequestPage() {
                       <div className="flex items-center gap-2.5">
                         <span className="w-3 h-3 rounded-full bg-amber-600 shrink-0" />
                         <div>
-                          <span className="font-extrabold text-amber-950 text-sm">Akhir Pekan (Sabtu & Minggu)</span>
+                          <span className="font-extrabold text-amber-950 text-sm">
+                            {calc.workType === 'SHIFT' ? 'Libur Roster Shift' : 'Akhir Pekan (Sabtu & Minggu)'}
+                          </span>
                           <p className="text-xs font-bold text-amber-800">
-                            Terdeteksi {calc.weekendDaysCount} hari akhir pekan
+                            Terdeteksi {calc.weekendDaysCount} hari{' '}
+                            {calc.workType === 'SHIFT' ? 'libur roster (tidak memotong kuota)' : 'akhir pekan'}
                           </p>
                         </div>
                       </div>
                       <span className="px-2.5 py-1 rounded-md text-[11px] font-black bg-amber-600 text-white shadow-2xs">
-                        Libur Weekend
+                        {calc.workType === 'SHIFT' ? 'Libur Roster' : 'Libur Weekend'}
                       </span>
                     </div>
                   )}

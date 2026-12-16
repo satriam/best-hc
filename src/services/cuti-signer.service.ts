@@ -1,3 +1,5 @@
+import type { AdminActor } from '@/lib/admin-permissions';
+import { signerScope, requireSignerUnit, checkSignerLinks, signerSearch, forActor } from './signer-scope';
 import { prisma } from '@/lib/db';
 import { Prisma, CutiSignerRole } from '@prisma/client';
 import {
@@ -36,7 +38,7 @@ const signerSelect = {
     select: {
       id: true,
       userId: true,
-      user: { select: { id: true, name: true, email: true } },
+      user: { select: { id: true, name: true, email: true, workUnit: true } },
     },
   },
 } satisfies Prisma.CutiSignerSelect;
@@ -67,9 +69,36 @@ function normalizeUserIds(userIds: string[] | undefined | null): string[] {
   return Array.from(new Set(userIds.map((id) => id.trim()).filter((id) => id.length > 0)));
 }
 
-export async function getAllCutiSigners(filter: CutiSignerFilter = {}) {
+/** Halaman daftar admin: pencarian + pagination server-side, plus jumlah per role untuk tab. */
+export async function pageCutiSigners(
+  filter: CutiSignerFilter,
+  actor: AdminActor & { id?: string },
+  { q, page: requested, limit }: { q: string; page: number; limit: number }
+) {
+  const scope = { AND: [signerScope(actor, false, filter.activeOnly ? 'CUTI_VIEW' : undefined), signerSearch(q), filter.activeOnly ? { isActive: true } : {}] };
+  const where = { AND: [scope, filter.role ? { role: filter.role } : {}] };
+  const [total, groups] = await Promise.all([
+    prisma.cutiSigner.count({ where }),
+    prisma.cutiSigner.groupBy({ by: ['role'], where: scope, _count: { _all: true } }),
+  ]);
+  const pages = Math.max(1, Math.ceil(total / limit));
+  const page = Math.min(requested, pages);
+  const rows = await prisma.cutiSigner.findMany({
+    where, take: limit, skip: (page - 1) * limit,
+    select: signerSelect,
+    orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }, { id: 'asc' }],
+  });
+  return {
+    data: rows.map(row => serializeCutiSigner(forActor(actor, row))),
+    pagination: { page, pages, total, limit },
+    counts: Object.fromEntries(groups.map(group => [group.role, group._count._all])),
+  };
+}
+
+export async function getAllCutiSigners(filter: CutiSignerFilter, actor: AdminActor & { id?: string }) {
   const rows = await prisma.cutiSigner.findMany({
     where: {
+      ...(actor.role === 'USER' ? { isActive: true } : signerScope(actor, false, filter.activeOnly ? 'CUTI_VIEW' : undefined)),
       ...(filter.role ? { role: filter.role } : {}),
       ...(filter.activeOnly ? { isActive: true } : {}),
     },
@@ -77,12 +106,14 @@ export async function getAllCutiSigners(filter: CutiSignerFilter = {}) {
     orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
   });
 
-  return rows.map(serializeCutiSigner);
+  if (actor.role === 'USER') rows.forEach(row => { row.users = row.users.filter(link => link.userId === actor.id); });
+  return rows.map(row => serializeCutiSigner(forActor(actor, row)));
 }
 
-export async function getCutiSignerById(id: string) {
-  const row = await prisma.cutiSigner.findUnique({ where: { id }, select: signerSelect });
-  return row ? serializeCutiSigner(row) : null;
+export async function getCutiSignerById(id: string, actor: AdminActor & { id?: string }) {
+  const row = await prisma.cutiSigner.findFirst({ where: { id, ...(actor.role === 'USER' ? { isActive: true } : signerScope(actor)) }, select: signerSelect });
+  if (row && actor.role === 'USER') row.users = row.users.filter(link => link.userId === actor.id);
+  return row ? serializeCutiSigner(forActor(actor, row)) : null;
 }
 
 /**
@@ -90,11 +121,11 @@ export async function getCutiSignerById(id: string) {
  * permohonan cuti. Bila belum ada yang ditandai default, pakai baris aktif
  * pertama sesuai `sortOrder` supaya cetak tidak kosong.
  */
-export async function getDefaultCutiSigners(): Promise<{
+export async function getDefaultCutiSigners(actor: AdminActor): Promise<{
   knowing: ReturnType<typeof serializeCutiSigner> | null;
   approver: ReturnType<typeof serializeCutiSigner> | null;
 }> {
-  const rows = await getAllCutiSigners({ activeOnly: true });
+  const rows = await getAllCutiSigners({ activeOnly: true }, actor);
 
   const pick = (role: CutiSignerRole) =>
     rows.find((row) => row.role === role && row.isDefault) ??
@@ -107,12 +138,8 @@ export async function getDefaultCutiSigners(): Promise<{
   };
 }
 
-/** NIP harus unik per role (bila diisi). */
-async function assertNipUnique(
-  role: CutiSignerRole,
-  nip: string | null | undefined,
-  excludeId?: string
-) {
+/** NIP harus unik per role dalam satu satker (bila diisi). */
+async function assertNipUnique(role: CutiSignerRole, nip: string | null | undefined, workUnit: string | null | undefined, excludeId?: string) {
   const normalized = nip?.trim();
   if (!normalized) return;
 
@@ -120,6 +147,7 @@ async function assertNipUnique(
     where: {
       role,
       nip: normalized,
+      workUnit: workUnit?.trim() ? { equals: workUnit.trim(), mode: 'insensitive' } : null,
       ...(excludeId ? { id: { not: excludeId } } : {}),
     },
     select: { id: true, name: true },
@@ -127,38 +155,23 @@ async function assertNipUnique(
 
   if (duplicate) {
     throw new Error(
-      `NIP ${normalized} sudah dipakai penanda tangan lain (${duplicate.name}) pada role yang sama`
+      `NIP ${normalized} sudah dipakai penanda tangan lain pada role dan satker yang sama`
     );
   }
 }
 
 /** Pastikan SEMUA user yang akan dihubungkan benar-benar ada (satu query). */
-async function assertUsersExist(userIds: string[]) {
-  if (userIds.length === 0) return;
-
-  const found = await prisma.user.findMany({
-    where: { id: { in: userIds } },
-    select: { id: true },
-  });
-
-  const foundIds = new Set(found.map((user) => user.id));
-  const missing = userIds.filter((id) => !foundIds.has(id));
-
-  if (missing.length > 0) {
-    throw new Error(`User yang dihubungkan tidak ditemukan: ${missing.join(', ')}`);
-  }
-}
-
-export async function createCutiSigner(input: CutiSignerInput) {
+export async function createCutiSigner(input: CutiSignerInput, actor: AdminActor) {
   const userIds = normalizeUserIds(input.userIds);
 
-  await assertNipUnique(input.role, input.nip);
-  await assertUsersExist(userIds);
+  await assertNipUnique(input.role, input.nip, input.workUnit);
+  requireSignerUnit(actor, input.workUnit);
 
   return prisma.$transaction(async (tx) => {
+    await checkSignerLinks(tx, actor, userIds);
     if (input.isDefault) {
       await tx.cutiSigner.updateMany({
-        where: { role: input.role, isDefault: true },
+        where: { role: input.role, workUnit: input.workUnit ? { equals: input.workUnit.trim(), mode: 'insensitive' } : null, isDefault: true, AND: signerScope(actor, true) },
         data: { isDefault: false },
       });
     }
@@ -182,7 +195,7 @@ export async function createCutiSigner(input: CutiSignerInput) {
     });
 
     return serializeCutiSigner(created);
-  });
+  }, { isolationLevel: 'Serializable' });
 }
 
 /**
@@ -190,10 +203,11 @@ export async function createCutiSigner(input: CutiSignerInput) {
  * Relasi user: `userIds` dikirim (walau `[]`) → seluruh tautan diganti;
  * tidak dikirim → tautan lama dibiarkan.
  */
-export async function updateCutiSigner(id: string, input: UpdateCutiSignerInput) {
-  const existing = await prisma.cutiSigner.findUnique({
-    where: { id },
-    select: { id: true, role: true },
+export async function updateCutiSigner(id: string, input: UpdateCutiSignerInput, actor: AdminActor) {
+  return prisma.$transaction(async (tx) => {
+  const existing = await tx.cutiSigner.findFirst({
+    where: { id, ...signerScope(actor, true) },
+    select: { id: true, role: true, workUnit: true, isDefault: true },
   });
   if (!existing) throw new Error('Penanda tangan tidak ditemukan');
 
@@ -204,12 +218,12 @@ export async function updateCutiSigner(id: string, input: UpdateCutiSignerInput)
   const replaceUsers = has('userIds');
   const userIds = replaceUsers ? normalizeUserIds(input.userIds) : [];
 
-  if (has('nip')) {
-    await assertNipUnique(role, input.nip, id);
+  const unit = has('workUnit') ? input.workUnit : existing.workUnit;
+  if (has('nip') || has('workUnit')) {
+    await assertNipUnique(role, has('nip') ? input.nip : undefined, unit, id);
   }
-  if (replaceUsers) {
-    await assertUsersExist(userIds);
-  }
+  requireSignerUnit(actor, unit);
+  await checkSignerLinks(tx, actor, userIds);
 
   const data: Prisma.CutiSignerUncheckedUpdateInput = {};
   if (has('role') && input.role !== undefined) data.role = input.role;
@@ -226,11 +240,10 @@ export async function updateCutiSigner(id: string, input: UpdateCutiSignerInput)
     throw new Error('Tidak ada data yang diubah');
   }
 
-  return prisma.$transaction(async (tx) => {
     // Hanya satu default per role.
-    if (data.isDefault === true) {
+    if ((input.isDefault ?? existing.isDefault) && (input.isDefault || role !== existing.role || unit !== existing.workUnit)) {
       await tx.cutiSigner.updateMany({
-        where: { role, isDefault: true, id: { not: id } },
+        where: { AND: signerScope(actor, true), role, workUnit: unit ? { equals: unit.trim(), mode: 'insensitive' } : null, isDefault: true, id: { not: id } },
         data: { isDefault: false },
       });
     }
@@ -251,7 +264,7 @@ export async function updateCutiSigner(id: string, input: UpdateCutiSignerInput)
     });
 
     return serializeCutiSigner(updated);
-  });
+  }, { isolationLevel: 'Serializable' });
 }
 
 /**
@@ -259,12 +272,14 @@ export async function updateCutiSigner(id: string, input: UpdateCutiSignerInput)
  * Belum ada tabel yang menyimpan referensi signer cuti — cetak selalu memakai
  * data master terbaru — jadi tidak perlu soft delete seperti SPKL.
  */
-export async function deleteCutiSigner(id: string) {
-  const existing = await prisma.cutiSigner.findUnique({ where: { id }, select: { id: true } });
+export async function deleteCutiSigner(id: string, actor: AdminActor) {
+  return prisma.$transaction(async (tx) => {
+  const existing = await tx.cutiSigner.findFirst({ where: { id, ...signerScope(actor, true) }, select: { id: true } });
   if (!existing) throw new Error('Penanda tangan tidak ditemukan');
 
-  await prisma.cutiSigner.delete({ where: { id } });
+  await tx.cutiSigner.delete({ where: { id } });
   return { id };
+  }, { isolationLevel: 'Serializable' });
 }
 
 export interface ImportFromSpklResult {
@@ -282,12 +297,13 @@ export interface ImportFromSpklResult {
  *   jadi default supaya cetak cuti tidak kosong.
  */
 export async function importCutiSignersFromSpkl(
-  input: ImportCutiSignerFromSpklInput
+  input: ImportCutiSignerFromSpklInput, actor: AdminActor
 ): Promise<ImportFromSpklResult> {
+  return prisma.$transaction(async (tx) => {
   const targetIds = Array.from(new Set(input.items.map((item) => item.spklSignerId)));
 
-  const spklSigners = await prisma.spklSigner.findMany({
-    where: { id: { in: targetIds } },
+  const spklSigners = await tx.spklSigner.findMany({
+    where: { id: { in: targetIds }, ...signerScope(actor, true) },
     select: {
       id: true,
       role: true,
@@ -303,13 +319,6 @@ export async function importCutiSignersFromSpkl(
 
   const result: ImportFromSpklResult = { copied: [], skipped: [] };
 
-  // Status default per role dihitung sekali di awal, lalu diperbarui setiap kali menyalin.
-  const defaultFilled: Record<string, boolean> = {};
-  for (const role of Object.values(CutiSignerRole)) {
-    const count = await prisma.cutiSigner.count({ where: { role, isDefault: true } });
-    defaultFilled[role] = count > 0;
-  }
-
   for (const item of input.items) {
     const source = byId.get(item.spklSignerId);
     if (!source) {
@@ -321,9 +330,12 @@ export async function importCutiSignersFromSpkl(
       continue;
     }
 
-    const duplicate = await prisma.cutiSigner.findFirst({
+    requireSignerUnit(actor, source.workUnit);
+    const workUnit = source.workUnit ? { equals: source.workUnit, mode: 'insensitive' as const } : null;
+    const duplicate = await tx.cutiSigner.findFirst({
       where: {
         role: item.role,
+        workUnit,
         OR: [
           ...(source.nip ? [{ nip: source.nip }] : []),
           { name: source.name },
@@ -341,18 +353,18 @@ export async function importCutiSignersFromSpkl(
       continue;
     }
 
-    const makeDefault = item.isDefault === true || !defaultFilled[item.role];
+    const makeDefault = item.isDefault === true || !(await tx.cutiSigner.count({ where: { role: item.role, workUnit, isDefault: true } }));
     const userIds = Array.from(new Set(source.users.map((link) => link.userId)));
 
-    const created = await prisma.$transaction(async (tx) => {
+    await checkSignerLinks(tx, actor, userIds);
       if (makeDefault) {
         await tx.cutiSigner.updateMany({
-          where: { role: item.role, isDefault: true },
+          where: { AND: signerScope(actor, true), role: item.role, workUnit, isDefault: true },
           data: { isDefault: false },
         });
       }
 
-      return tx.cutiSigner.create({
+      const created = await tx.cutiSigner.create({
         data: {
           role: item.role,
           name: source.name,
@@ -369,11 +381,10 @@ export async function importCutiSignersFromSpkl(
         },
         select: { id: true, role: true, name: true },
       });
-    });
 
-    if (makeDefault) defaultFilled[item.role] = true;
     result.copied.push({ id: created.id, role: created.role, name: created.name });
   }
 
   return result;
+  }, { isolationLevel: 'Serializable' });
 }

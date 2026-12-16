@@ -2,6 +2,7 @@
 
 import React, { use, useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import { useSpklAccess } from '@/components/spkl/SpklAccess';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Modal } from '@/components/ui/Modal';
@@ -58,6 +59,7 @@ const PP35_ROWS: Array<{ ketentuan: string; nilai: string }> = [
 ];
 
 export default function SpklDetailPage({ params }: { params: Promise<{ id: string }> }) {
+  const access = useSpklAccess();
   const { id } = use(params);
 
   const [spkl, setSpkl] = useState<SpklDetail | null>(null);
@@ -172,19 +174,19 @@ export default function SpklDetailPage({ params }: { params: Promise<{ id: strin
     );
   }
 
-  const isAdmin = currentUser?.role === 'ADMIN';
+  const isAdmin = currentUser?.role === 'SUPERADMIN';
   const isOwner = currentUser?.id === spkl.requesterId;
   const editable = spkl.status === 'DRAFT' || spkl.status === 'ON_PROGRESS';
-  const canEdit = editable && (isOwner || isAdmin);
-  const canSubmit = spkl.status === 'DRAFT' && (isOwner || isAdmin);
-  // Sesuai kebijakan: HANYA ADMIN yang boleh menyetujui/menolak SPKL.
-  const canDecide = spkl.status === 'ON_PROGRESS' && isAdmin;
+  const canEdit = editable && (access.decide || (access.write && isOwner));
+  const canSubmit = spkl.status === 'DRAFT' && (access.decide || (access.write && isOwner));
+  // Sesuai kebijakan: HANYA SUPERADMIN yang boleh menyetujui/menolak SPKL.
+  const canDecide = spkl.status === 'ON_PROGRESS' && access.decide;
   const canCancel =
     (spkl.status === 'DRAFT' || spkl.status === 'ON_PROGRESS' || spkl.status === 'REJECTED') &&
-    (isOwner || isAdmin);
+    (access.decide || (access.write && isOwner));
   const workerCount = new Set(spkl.items.map((item) => item.workerNik)).size;
-  // Dokumen tanda tangan: ADMIN boleh upload ke SPKL siapa pun, USER hanya ke SPKL
-  // miliknya; hapus dokumen tetap ADMIN saja (aturan backend `assertCanUpload`).
+  // Dokumen tanda tangan: SUPERADMIN boleh upload ke SPKL siapa pun, USER hanya ke SPKL
+  // miliknya; hapus dokumen tetap SUPERADMIN saja (aturan backend `assertCanUpload`).
   const canUploadSignedDocument = isAdmin || isOwner;
   const canDeleteSignedDocument = isAdmin;
 
@@ -304,7 +306,7 @@ export default function SpklDetailPage({ params }: { params: Promise<{ id: strin
           </div>
         )}
 
-        {spkl.status === 'ON_PROGRESS' && !isAdmin && (
+        {spkl.status === 'ON_PROGRESS' && !access.decide && (
           <div className="p-4 rounded-xl border bg-amber-50 border-amber-200 text-amber-900 text-xs flex items-start gap-2">
             <Clock className="w-4 h-4 mt-0.5 shrink-0" />
             <span>

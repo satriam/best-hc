@@ -3,6 +3,7 @@ import { getSession } from '@/lib/auth';
 import { isApiError, normalizeError } from '@/lib/api-error';
 import {
   MAX_PDF_BYTES,
+  assertCanUpload,
   listSignedDocuments,
   parseEntityType,
   uploadSignedDocument,
@@ -15,7 +16,7 @@ import {
  * GET  — daftar dokumen (semua user yang login, read-only)
  * POST — upload PDF bertanda tangan, multipart field `file`
  *
- * Otorisasi POST TIDAK di sini: ADMIN boleh untuk entity apa pun, USER hanya
+ * Otorisasi POST TIDAK di sini: SUPERADMIN boleh untuk entity apa pun, USER hanya
  * untuk entity miliknya sendiri — semuanya diputuskan `assertCanUpload()` di
  * service supaya hanya ada satu pintu aturan.
  */
@@ -55,6 +56,7 @@ export async function GET(
 
   try {
     const entityType = parseEntityType(rawEntityType);
+    if (session.role !== 'SUPERADMIN') await assertCanUpload(entityType, entityId, session);
     const data = await listSignedDocuments(entityType, entityId);
     return NextResponse.json({ success: true, data });
   } catch (error: unknown) {

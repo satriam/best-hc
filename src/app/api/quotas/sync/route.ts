@@ -1,11 +1,12 @@
+import { scopedPermission } from '@/lib/admin-permissions';
 import { NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth';
-import { isApiError, normalizeError } from '@/lib/api-error';
+import { isApiError, isZodError, normalizeError, normalizeZodError } from '@/lib/api-error';
 import { quotaSyncSchema } from '@/schemas/quota.schema';
 import { syncUserQuotasBulk } from '@/services/quota.service';
 
 /**
- * `POST /api/quotas/sync` — sinkronisasi massal kuota cuti (ADMIN only).
+ * `POST /api/quotas/sync` — sinkronisasi massal kuota cuti (SUPERADMIN only).
  *
  * Body: `{ year?, mode: 'USED' | 'REMAINING', rows: [{ userId? | userEmail?,
  * leaveTypeId? | leaveTypeName?, value }] }` (maks 500 baris).
@@ -14,7 +15,7 @@ import { syncUserQuotasBulk } from '@/services/quota.service';
  */
 export async function POST(request: Request) {
   const session = await getSession();
-  if (!session || session.role !== 'ADMIN') {
+  if (!session || !scopedPermission(session, 'KUOTA_UPDATE')) {
     return NextResponse.json({ success: false, message: 'Forbidden: Admin only' }, { status: 403 });
   }
 
@@ -23,7 +24,7 @@ export async function POST(request: Request) {
     const body = text && text.trim().length > 0 ? JSON.parse(text) : {};
     const validated = quotaSyncSchema.parse(body);
 
-    const result = await syncUserQuotasBulk({
+    const result = await syncUserQuotasBulk(session, {
       mode: validated.mode,
       year: validated.year,
       rows: validated.rows,
@@ -44,6 +45,15 @@ export async function POST(request: Request) {
       return NextResponse.json(
         { success: false, message: error.message, errors: error.details },
         { status: error.status }
+      );
+    }
+
+    // Body tidak sesuai skema → 422 (validasi), bukan 400.
+    if (isZodError(error)) {
+      const { message, issues } = normalizeZodError(error, 'Gagal menyinkronkan kuota');
+      return NextResponse.json(
+        { success: false, message, errors: issues },
+        { status: 422 }
       );
     }
 
