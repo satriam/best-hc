@@ -2,7 +2,8 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
-import { Building2, Mail } from 'lucide-react';
+import { Mail } from 'lucide-react';
+import { Logo } from '@/components/ui/Logo';
 import { Button } from '@/components/ui/Button';
 import { AuthBackground } from '@/components/auth/AuthBackground';
 
@@ -37,9 +38,7 @@ export default function ForgotPasswordPage() {
     <AuthBackground>
       <div className="w-full max-w-md bg-white/95 backdrop-blur-xl rounded-2xl shadow-2xl shadow-indigo-950/50 border border-white/20 ring-1 ring-white/10 p-8">
         <div className="text-center mb-8">
-          <div className="w-12 h-12 rounded-2xl bg-indigo-600 flex items-center justify-center text-white mx-auto mb-4">
-            <Building2 className="w-6 h-6" />
-          </div>
+          <Logo className="w-14 h-14 mx-auto mb-4 drop-shadow-lg" />
           <h1 className="text-2xl font-extrabold text-slate-900">Lupa Password</h1>
           <p className="text-xs text-slate-500 mt-1">Masukkan email untuk menerima tautan reset.</p>
         </div>
