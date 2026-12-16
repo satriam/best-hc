@@ -72,7 +72,7 @@ export const Header: React.FC<HeaderProps> = ({
             aria-label="Buka menu navigasi"
             aria-expanded={mobileNavOpen}
             aria-controls={mobileNavOpen ? 'app-sidebar-mobile' : undefined}
-            className="md:hidden -ml-2 p-2 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors"
+            className="lg:hidden -ml-2 p-2 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors"
           >
             <Menu className="w-5 h-5" />
           </button>

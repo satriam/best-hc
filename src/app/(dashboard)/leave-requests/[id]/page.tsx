@@ -8,6 +8,7 @@ import { Modal } from '@/components/ui/Modal';
 import { StatusBadge } from '@/components/ui/Badge';
 import { CalendarRangePicker } from '@/components/ui/CalendarRangePicker';
 import { SignedDocumentCard } from '@/components/documents/SignedDocumentCard';
+import { LeaveTracking, type Tracking } from '@/components/leave/LeaveTracking';
 import { formatDate } from '@/lib/utils';
 import {
   ArrowLeft,
@@ -140,7 +141,8 @@ export default function LeaveRequestDetailPage({
    * Master penanda tangan cuti (GET /api/cuti-signers?active=1).
    * Dipakai pada blok tanda tangan Mengetahui & Menyetujui di template cetak.
    */
-  const [printSigner, setPrintSigner] = useState({ KNOWING: '', APPROVER: '' });
+  /** Tracking persetujuan: penanda tangan yang ditetapkan + jejak keputusan (dipakai juga di cetak). */
+  const [tracking, setTracking] = useState<Tracking | null>(null);
   const [cutiSigners, setCutiSigners] = useState<
     Array<{
       id: string;
@@ -427,6 +429,8 @@ export default function LeaveRequestDetailPage({
   const canUploadSignedDocument =
     currentUserRole === 'SUPERADMIN' || (!!currentUserId && currentUserId === requestDetail.userId);
   const canDeleteSignedDocument = currentUserRole === 'SUPERADMIN';
+  // Akun penanda tangan hanya melihat & memutuskan lewat tracking, tidak mengubah pengajuan orang lain.
+  const canManageRequest = currentUserRole !== 'USER' || currentUserId === requestDetail.userId;
   const leaveType = requestDetail.requestTypes?.[0]?.leaveType;
   const userObj = requestDetail.user;
   const detailSegments = requestDetail.segments ?? [];
@@ -630,49 +634,36 @@ export default function LeaveRequestDetailPage({
       {/* SCREEN READABLE INTERFACE */}
       <div className="w-full space-y-6 print:hidden">
         {/* Header Bar */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center min-w-0">
             <Link href={currentUserRole !== 'USER' ? '/admin/leave-requests' : '/dashboard'}>
               <Button variant="outline" size="sm" className="rounded-lg">
                 <ArrowLeft className="w-4 h-4" /> Kembali
               </Button>
             </Link>
-            <div>
-              <div className="flex items-center gap-3">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2 sm:gap-3">
                 <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight">
                   Detail Pengajuan Cuti
                 </h1>
                 <StatusBadge status={requestDetail.status} />
               </div>
               <p className="text-xs text-slate-500 mt-0.5">
-                ID Pengajuan: <code className="bg-slate-100 px-1.5 py-0.5 rounded font-mono text-indigo-900">#{requestDetail.id}</code>
+                ID Pengajuan: <code className="bg-slate-100 px-1.5 py-0.5 rounded font-mono text-indigo-900 break-all">#{requestDetail.id}</code>
               </p>
             </div>
           </div>
 
           {/* Action Buttons */}
           <div className="flex flex-wrap items-center gap-2">
-            {/* 1. Edit Data Cuti */}
-            {requestDetail.status !== 'CANCELLED' && requestDetail.status !== 'DONE' && (
+            {/* 1. Edit Data Cuti — pengaju hanya selama belum diteruskan ke penanda tangan */}
+            {requestDetail.status !== 'CANCELLED' && requestDetail.status !== 'DONE' && requestDetail.status !== 'REJECTED' && canManageRequest &&
+              (currentUserRole !== 'USER' || !tracking || tracking.stage === 'ADMIN') && (
               <Link href={currentUserRole !== 'USER' ? `/admin/leave-requests/${requestId}/edit` : `/leave-requests/${requestId}/edit`}>
                 <Button variant="outline" size="sm" className="border-indigo-300 text-indigo-700 bg-indigo-50 hover:bg-indigo-100 font-bold">
                   <Edit className="w-4 h-4" /> Edit Data Cuti
                 </Button>
               </Link>
-            )}
-
-            {/* 2. Tandai Selesai (DONE) */}
-            {requestDetail.status !== 'DONE' && requestDetail.status !== 'CANCELLED' && requestDetail.status !== 'REJECTED' && (
-              <Button
-                onClick={() => {
-                  setTargetStatus('DONE');
-                  setStatusModalOpen(true);
-                }}
-                size="sm"
-                className="bg-blue-600 hover:bg-blue-700 text-white font-bold"
-              >
-                <CheckCircle2 className="w-4 h-4" /> Tandai Selesai (DONE)
-              </Button>
             )}
 
             {/* 2b. Undone (khusus admin): DONE → Menunggu Persetujuan, kuota dikembalikan */}
@@ -691,25 +682,12 @@ export default function LeaveRequestDetailPage({
             )}
 
             {/* 3. Cetak Detail */}
-            {currentUserRole !== 'USER' && (['KNOWING', 'APPROVER'] as const).map(role => (
-              <label key={role} className="flex items-center gap-1.5 text-xs font-bold text-slate-700">
-                {role === 'KNOWING' ? 'Mengetahui' : 'Menyetujui'}
-                <select
-                  className="h-8 rounded-lg border border-slate-300 bg-white px-2 text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                  value={printSigner[role]}
-                  onChange={e => setPrintSigner({ ...printSigner, [role]: e.target.value })}
-                >
-                  <option value="">Otomatis</option>
-                  {cutiSigners.filter(s => s.role === role).map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
-                </select>
-              </label>
-            ))}
             <Button onClick={() => window.print()} variant="outline" size="sm" className="font-bold border-slate-300">
               <Printer className="w-4 h-4 text-slate-700" /> Cetak Detail Form Resmi
             </Button>
 
             {/* 4. Batalkan Pengajuan */}
-            {requestDetail.status !== 'CANCELLED' && requestDetail.status !== 'DONE' && (
+            {requestDetail.status !== 'CANCELLED' && requestDetail.status !== 'DONE' && requestDetail.status !== 'REJECTED' && canManageRequest && (
               <Button
                 onClick={() => {
                   setTargetStatus('CANCELLED');
@@ -852,6 +830,11 @@ export default function LeaveRequestDetailPage({
                 </tfoot>
               </table>
             </div>
+          </div>
+
+          {/* Tracking persetujuan: pengaju → admin → Mengetahui → Menyetujui */}
+          <div className="w-full rounded-2xl border border-slate-200 bg-white p-5">
+            <LeaveTracking requestId={requestDetail.id} onLoaded={setTracking} />
           </div>
 
           {/* Dokumen tanda tangan — PDF hasil scan disimpan di Google Drive */}
@@ -1209,8 +1192,9 @@ export default function LeaveRequestDetailPage({
 
           // ---- Blok tanda tangan: ambil dari Master Penanda Tangan Cuti ----
           // Urutan: penanda tangan yang TERHUBUNG ke pemohon → default role → baris aktif pertama.
+          const assigned = { KNOWING: tracking?.knowingSigner ?? tracking?.planned?.knowing, APPROVER: tracking?.approverSigner ?? tracking?.planned?.approver };
           const pickSigner = (role: 'KNOWING' | 'APPROVER') =>
-            cutiSigners.find((s) => s.role === role && s.id === printSigner[role]) ??
+            assigned[role] ??
             cutiSigners.find((s) => s.role === role && s.preferred) ??
             cutiSigners.find((s) => s.role === role && s.isDefault) ??
             cutiSigners.find((s) => s.role === role) ??
@@ -1234,6 +1218,23 @@ export default function LeaveRequestDetailPage({
           const approverNip = esc(approverSigner?.nip || '1082100018');
           const knowingName = esc(knowingSigner?.name || 'Dedek Apriyani');
           const knowingNip = esc(knowingSigner?.nip || '8913230864');
+          const longDate = (value: string) => new Date(value).toLocaleDateString('id-ID', { day: '2-digit', month: 'long', year: 'numeric' });
+          // Pemohon "menandatangani" saat mengirim (tanggal pengajuan); dibatalkan = tanpa cap.
+          const approvedAt = (step: 'KNOWING' | 'APPROVER' | 'APPLICANT') => {
+            if (step === 'APPLICANT') return tracking && tracking.status !== 'CANCELLED' ? longDate(tracking.createdAt) : '';
+            const log = tracking?.approvals.filter((a) => a.step === step && a.action === 'APPROVE').at(-1);
+            return log ? longDate(log.createdAt) : '';
+          };
+          // Cap APPROVED di ruang tanda tangan masing-masing penanda tangan, tanggal persetujuan di bawahnya.
+          const signSpace = (step: 'KNOWING' | 'APPROVER' | 'APPLICANT') => {
+            const date = approvedAt(step);
+            return date
+              ? `<div style="height:58px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px">
+                  <span style="display:inline-block;transform:rotate(-8deg);border:2.5px solid #c8102e;border-radius:6px;padding:1px 10px;color:#c8102e;font-size:15px;font-weight:900;letter-spacing:3px;font-family:'Arial Black',Arial,sans-serif;outline:1px solid #c8102e;outline-offset:2px">APPROVED</span>
+                  <span style="color:#c8102e;font-size:9.5px;font-weight:bold">${esc(date)}</span>
+                </div>`
+              : '<div style="height:58px"></div>';
+          };
 
           // ---- Semua jenis cuti & rentang tanggal yang dipakai pengajuan ini ----
           // Sumber utama: segments[] (multi-rentang). Pengajuan lama tanpa segments memakai rentang tunggal.
@@ -1370,18 +1371,17 @@ export default function LeaveRequestDetailPage({
                 : `${row.total} hari`;
               // "Kuota Terpakai" = hari yang dipotong OLEH pengajuan ini (usedByThisRequest),
               // bukan usedQuota global pemohon. "—" bila pengajuan tidak memotong kuota.
+              // Cetak selalu seperti pengajuan sudah selesai: belum dipotong (proyeksi) → pakai hari pengajuan ini.
               const usedTxt = noQuota
                 ? totalTxt
                 : row.usedBefore === null
-                ? '—'
+                ? (row.projected ? `${row.days} hari` : '—')
                 : `${row.usedBefore} hari`;
               const beforeTxt = noQuota ? totalTxt : quotaHari(row.before);
               const isOver = !noQuota && row.after !== null && row.after < 0;
               const afterTxt = noQuota
                 ? totalTxt
-                : `${quotaHari(row.after)}${row.projected ? ' (proyeksi)' : ''}${
-                    isOver ? ' (melebihi kuota)' : ''
-                  }`;
+                : `${quotaHari(row.after)}${isOver ? ' (melebihi kuota)' : ''}`;
 
               return `<tr style="height:16px">
           <td style="${quotaCell}font-weight:bold">${esc(row.name)}</td>
@@ -1481,21 +1481,21 @@ export default function LeaveRequestDetailPage({
     <div style="width:30%">
       <p style="font-weight:bold;height:16px">Menyetujui,</p>
       <p style="font-size:10px;line-height:1.2;margin-top:3px;height:26px">${approverPositionHtml}</p>
-      <div style="height:58px"></div>
+      ${signSpace('APPROVER')}
       <p style="font-weight:bold;text-decoration:underline">${approverName}</p>
       <p style="font-size:10px;margin-top:1px">NP. ${approverNip}</p>
     </div>
     <div style="width:30%">
       <p style="font-weight:bold;height:16px">Mengetahui,</p>
       <p style="font-size:10px;line-height:1.2;margin-top:3px;height:26px">${knowingPositionHtml}</p>
-      <div style="height:58px"></div>
+      ${signSpace('KNOWING')}
       <p style="font-weight:bold;text-decoration:underline">${knowingName}</p>
       <p style="font-size:10px;margin-top:1px">NP. ${knowingNip}</p>
     </div>
     <div style="width:30%">
       <p style="font-weight:bold;height:16px">Pemohon,</p>
       <p style="font-size:10px;line-height:1.2;margin-top:3px;height:26px">${unit}</p>
-      <div style="height:58px"></div>
+      ${signSpace('APPLICANT')}
       <p style="font-weight:bold;text-decoration:underline">(${nama})</p>
       <p style="font-size:10px;margin-top:1px">NP. ${nip}</p>
     </div>

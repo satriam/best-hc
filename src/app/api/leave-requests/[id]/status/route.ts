@@ -25,6 +25,10 @@ export async function PATCH(
     const validated = updateLeaveStatusSchema.parse(body);
 
     if (!canSetLeaveStatus(session, validated.status)) return NextResponse.json({ success: false, message: 'Forbidden' }, { status: 403 });
+    // Disetujui/selesai hanya lewat alur persetujuan (admin → Mengetahui → Menyetujui).
+    if (validated.status === 'DONE' || validated.status === 'APPROVED') {
+      return NextResponse.json({ success: false, message: 'Persetujuan cuti lewat tracking: admin → Mengetahui → Menyetujui.' }, { status: 400 });
+    }
 
     // Undone (DONE → ON_PROGRESS, kuota dikembalikan) hanya untuk SUPERADMIN.
     const current = await prisma.leaveRequest.findUnique({
@@ -40,6 +44,11 @@ export async function PATCH(
 
     // Allow status updates for all users
     const updated = await updateLeaveStatus(id, validated.status, validated.adminNote, session);
+
+    // Undone: alur persetujuan diulang dari langkah admin.
+    if (current?.status === 'DONE') {
+      await prisma.leaveRequest.update({ where: { id }, data: { stage: 'ADMIN', knowingSignerId: null, approverSignerId: null } });
+    }
 
     // Pengajuan dibatalkan → hapus pesan notifikasi di channel Telegram.
     if (validated.status === 'CANCELLED' && current?.telegramMessageId) {

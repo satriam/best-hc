@@ -9,14 +9,12 @@ import { StatusBadge } from '@/components/ui/Badge';
 import { formatDate, formatDateTime } from '@/lib/utils';
 import {
   CheckCircle2,
-  XCircle,
   Ban,
   Trash2,
   Eye,
   Edit,
   Filter,
   RefreshCw,
-  AlertCircle,
   FileText,
   Plus,
 } from 'lucide-react';
@@ -58,9 +56,6 @@ export default function AdminLeaveRequestsPage() {
 
   // Modals state
   const [detailReq, setDetailReq] = useState<LeaveRequestAdminItem | null>(null);
-  const [approveConfirmReq, setApproveConfirmReq] = useState<LeaveRequestAdminItem | null>(null);
-  const [rejectReq, setRejectReq] = useState<LeaveRequestAdminItem | null>(null);
-  const [adminNoteInput, setAdminNoteInput] = useState('');
   const [processing, setProcessing] = useState(false);
 
   const fetchRequests = async () => {
@@ -109,9 +104,6 @@ export default function AdminLeaveRequestsPage() {
         throw new Error(json.message || 'Gagal mengubah status pengajuan');
       }
 
-      setApproveConfirmReq(null);
-      setRejectReq(null);
-      setAdminNoteInput('');
       fetchRequests();
     } catch (err: any) {
       alert(err.message);
@@ -284,27 +276,15 @@ export default function AdminLeaveRequestsPage() {
                           </button>
                         </Link>
 
+                        {/* Setujui/tolak di halaman To Do Persetujuan: admin → Mengetahui → Menyetujui */}
                         {req.status === LeaveStatus.ON_PROGRESS && (
-                          <>
-                            <button
-                              onClick={() => setApproveConfirmReq(req)}
-                              className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs flex items-center gap-1 shadow-sm"
-                              title="Approve Pengajuan"
-                            >
-                              <CheckCircle2 className="w-3.5 h-3.5" /> Approve
-                            </button>
-
-                            <button
-                              onClick={() => {
-                                setRejectReq(req);
-                                setAdminNoteInput('');
-                              }}
-                              className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold text-xs flex items-center gap-1 shadow-sm"
-                              title="Reject Pengajuan"
-                            >
-                              <XCircle className="w-3.5 h-3.5" /> Reject
-                            </button>
-                          </>
+                          <Link
+                            href="/approvals"
+                            className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs flex items-center gap-1 shadow-sm"
+                            title="Proses di To Do Persetujuan"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" /> Proses
+                          </Link>
                         )}
 
                         {req.status === LeaveStatus.APPROVED && (
@@ -333,92 +313,6 @@ export default function AdminLeaveRequestsPage() {
           </table>
         </div>
       </Card>
-
-      {/* Approve Confirmation Dialog (Requirement 14 Spec) */}
-      {approveConfirmReq && (
-        <Modal
-          isOpen={!!approveConfirmReq}
-          onClose={() => setApproveConfirmReq(null)}
-          title="Konfirmasi Persetujuan Cuti"
-          maxWidth="md"
-        >
-          <div className="space-y-4 text-xs text-slate-700">
-            <div className="p-4 rounded-xl bg-indigo-50 border border-indigo-100 flex items-start gap-3">
-              <AlertCircle className="w-5 h-5 text-indigo-600 shrink-0 mt-0.5" />
-              <div>
-                <p className="font-semibold text-indigo-950 text-sm">
-                  Apakah Anda yakin ingin menyetujui pengajuan cuti ini?
-                </p>
-                <p className="text-indigo-800 mt-1">
-                  User: <strong>{approveConfirmReq.user.name}</strong> ({approveConfirmReq.user.email})
-                </p>
-              </div>
-            </div>
-
-            <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-              <div className="flex justify-between">
-                <span className="text-slate-500">Jumlah cuti:</span>
-                <span className="font-bold text-slate-900">{approveConfirmReq.totalDays} hari</span>
-              </div>
-              <div className="flex justify-between pt-2 border-t border-slate-200">
-                <span className="text-rose-700 font-bold">Kuota user akan berkurang:</span>
-                <span className="font-extrabold text-rose-700">{approveConfirmReq.totalDays} hari</span>
-              </div>
-            </div>
-
-            <div className="pt-4 flex justify-end gap-3 border-t border-slate-100">
-              <Button variant="outline" onClick={() => setApproveConfirmReq(null)}>
-                Cancel
-              </Button>
-              <Button
-                variant="success"
-                disabled={processing}
-                onClick={() => handleStatusUpdate(approveConfirmReq.id, LeaveStatus.APPROVED)}
-              >
-                {processing ? 'Memproses...' : 'Approve'}
-              </Button>
-            </div>
-          </div>
-        </Modal>
-      )}
-
-      {/* Reject Dialog */}
-      {rejectReq && (
-        <Modal
-          isOpen={!!rejectReq}
-          onClose={() => setRejectReq(null)}
-          title="Tolak Pengajuan Cuti"
-          description={`User: ${rejectReq.user.name}`}
-        >
-          <div className="space-y-4 text-xs">
-            <div>
-              <label className="block font-semibold text-slate-700 mb-1.5">
-                Alasan / Catatan Penolakan (Opsional)
-              </label>
-              <textarea
-                rows={3}
-                value={adminNoteInput}
-                onChange={(e) => setAdminNoteInput(e.target.value)}
-                placeholder="Masukkan alasan penolakan untuk disampaikan ke karyawan..."
-                className="w-full p-3 text-xs rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-rose-500"
-              />
-            </div>
-
-            <div className="pt-4 flex justify-end gap-3 border-t border-slate-100">
-              <Button variant="outline" onClick={() => setRejectReq(null)}>
-                Batal
-              </Button>
-              <Button
-                variant="danger"
-                disabled={processing}
-                onClick={() => handleStatusUpdate(rejectReq.id, LeaveStatus.REJECTED, adminNoteInput)}
-              >
-                {processing ? 'Memproses...' : 'Tolak Pengajuan'}
-              </Button>
-            </div>
-          </div>
-        </Modal>
-      )}
 
       {/* Detail Modal */}
       {detailReq && (

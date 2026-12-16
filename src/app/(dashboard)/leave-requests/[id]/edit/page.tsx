@@ -307,9 +307,9 @@ export default function EditLeaveRequestPage({
 
   return (
     <div className="w-full space-y-6">
-      {/* Top Action & Title */}
+      {/* Top Action & Title — di mobile tombol Kembali di atas judul */}
       <div className="flex items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
+        <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center">
           <Link href={backUrl}>
             <Button variant="outline" size="sm" className="rounded-lg">
               <ArrowLeft className="w-4 h-4" /> Kembali
