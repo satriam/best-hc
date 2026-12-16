@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
@@ -20,6 +20,7 @@ import {
   FileSpreadsheet,
   X,
   SlidersHorizontal,
+  ClipboardCheck,
 } from 'lucide-react';
 import { Logo } from '@/components/ui/Logo';
 import { cn } from '@/lib/utils';
@@ -101,11 +102,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <>
-      {/* Sidebar desktop (>= md) — sticky seperti sebelumnya */}
+      {/* Sidebar desktop (>= lg) — sticky; tablet & mobile memakai drawer */}
       <aside
         id="app-sidebar-desktop"
         aria-label="Navigasi utama"
-        className="hidden md:flex w-64 bg-slate-900 text-slate-300 flex-col h-screen sticky top-0 border-r border-slate-800 select-none z-30"
+        className="hidden lg:flex w-64 bg-slate-900 text-slate-300 flex-col h-screen sticky top-0 border-r border-slate-800 select-none z-30"
       >
         <SidebarContent access={access}
           userRole={userRole}
@@ -116,9 +117,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
         />
       </aside>
 
-      {/* Drawer mobile (< md) — hanya dirender saat terbuka agar tidak ada fokus di luar layar */}
+      {/* Drawer mobile & tablet (< lg) — hanya dirender saat terbuka agar tidak ada fokus di luar layar */}
       {mobileOpen && (
-        <div className="md:hidden">
+        <div className="lg:hidden">
           <div
             aria-hidden="true"
             onClick={handleClose}
@@ -218,6 +219,7 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
 
       {/* Navigation List */}
       <nav className="flex-1 px-3 py-4 space-y-6 overflow-y-auto custom-scrollbar">
+        <ApprovalNavItem active={pathname.startsWith('/approvals')} onNavigate={onNavigate} />
         {userRole === 'ADMIN' ? (
           Object.entries({
             'Manajemen Cuti': ['CUTI_VIEW', 'KUOTA_VIEW'],
@@ -432,15 +434,34 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
   );
 };
 
+/** Menu "To Do Persetujuan": untuk admin cuti & akun penanda tangan, dengan jumlah yang menunggu. */
+function ApprovalNavItem({ active, onNavigate }: { active: boolean; onNavigate?: () => void }) {
+  const [state, setState] = useState<{ isSigner: boolean; pending: number }>({ isSigner: false, pending: 0 });
+  useEffect(() => {
+    fetch('/api/leave-approvals')
+      .then(res => (res.ok ? res.json() : null))
+      .then(json => json?.success && setState({ isSigner: !!json.canApprove, pending: json.data.length }))
+      .catch(() => {});
+  }, [active]);
+  if (!state.isSigner && !state.pending) return null;
+  return (
+    <div className="space-y-1">
+      <p className="px-3 text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-2">Persetujuan</p>
+      <NavItem href="/approvals" icon={<ClipboardCheck className="w-4 h-4" />} label="To Do Persetujuan" badge={state.pending || undefined} active={active} onNavigate={onNavigate} />
+    </div>
+  );
+}
+
 interface NavItemProps {
   href: string;
   icon: React.ReactNode;
   label: string;
   active: boolean;
   onNavigate?: () => void;
+  badge?: number;
 }
 
-const NavItem: React.FC<NavItemProps> = ({ href, icon, label, active, onNavigate }) => {
+const NavItem: React.FC<NavItemProps> = ({ href, icon, label, active, onNavigate, badge }) => {
   return (
     <Link
       href={href}
@@ -456,6 +477,7 @@ const NavItem: React.FC<NavItemProps> = ({ href, icon, label, active, onNavigate
         {icon}
       </span>
       <span className="flex-1 truncate">{label}</span>
+      {badge ? <span className="rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-bold text-white" aria-label={`${badge} menunggu`}>{badge}</span> : null}
       {active && <ChevronRight className="w-3.5 h-3.5 text-indigo-300" />}
     </Link>
   );

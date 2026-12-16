@@ -32,6 +32,8 @@ const signerSelect = {
   isActive: true,
   isDefault: true,
   sortOrder: true,
+  accountUserId: true,
+  account: { select: { id: true, name: true, email: true } },
   createdAt: true,
   updatedAt: true,
   users: {
@@ -169,6 +171,7 @@ export async function createCutiSigner(input: CutiSignerInput, actor: AdminActor
 
   return prisma.$transaction(async (tx) => {
     await checkSignerLinks(tx, actor, userIds);
+    if (input.accountUserId) await checkSignerLinks(tx, actor, [input.accountUserId]);
     if (input.isDefault) {
       await tx.cutiSigner.updateMany({
         where: { role: input.role, workUnit: input.workUnit ? { equals: input.workUnit.trim(), mode: 'insensitive' } : null, isDefault: true, AND: signerScope(actor, true) },
@@ -187,6 +190,7 @@ export async function createCutiSigner(input: CutiSignerInput, actor: AdminActor
         isActive: input.isActive ?? true,
         isDefault: input.isDefault ?? false,
         sortOrder: input.sortOrder ?? 0,
+        accountUserId: input.accountUserId ?? null,
         ...(userIds.length > 0
           ? { users: { create: userIds.map((userId) => ({ userId })) } }
           : {}),
@@ -235,6 +239,10 @@ export async function updateCutiSigner(id: string, input: UpdateCutiSignerInput,
   if (has('isActive') && input.isActive !== undefined) data.isActive = input.isActive;
   if (has('isDefault') && input.isDefault !== undefined) data.isDefault = input.isDefault;
   if (has('sortOrder') && input.sortOrder !== undefined) data.sortOrder = input.sortOrder;
+  if (Object.prototype.hasOwnProperty.call(input, 'accountUserId')) {
+    if (input.accountUserId) await checkSignerLinks(tx, actor, [input.accountUserId]);
+    data.accountUserId = input.accountUserId ?? null;
+  }
 
   if (Object.keys(data).length === 0 && !replaceUsers) {
     throw new Error('Tidak ada data yang diubah');

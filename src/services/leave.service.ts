@@ -427,6 +427,9 @@ export async function updateLeaveRequest(
     if (existing.status === LeaveStatus.DONE || existing.status === LeaveStatus.CANCELLED) {
       throw new Error('Pengajuan cuti yang telah berstatus DONE (Selesai) atau CANCELLED tidak dapat diubah lagi.');
     }
+    if (actor.role === 'USER' && existing.stage !== 'ADMIN') {
+      throw new Error('Pengajuan sudah diteruskan ke penanda tangan dan tidak bisa diubah. Hubungi admin.');
+    }
 
     // --- Susun segment hasil edit -------------------------------------------------
     // 1) `segments[]` dikirim → pakai apa adanya (bentuk baru)
@@ -1456,9 +1459,16 @@ export async function getLeaveRequests(
 
 export async function getLeaveRequestById(id: string, actor: AdminActor & { id: string }) {
   const request = await prisma.leaveRequest.findFirst({
-    // SUPERADMIN tanpa filter: unitFilter = {} dan `user: {}` di dalam OR tidak cocok dengan baris mana pun.
-    where: actor.role === 'SUPERADMIN' ? { id, deletedAt: null }
-      : { id, deletedAt: null, ...(actor.role === 'USER' ? { userId: actor.id } : { OR: [{ user: unitFilter(actor, 'CUTI_VIEW') }, { userId: actor.id }] }) },
+    where: actor.role === 'SUPERADMIN' ? { id, deletedAt: null } : {
+      id, deletedAt: null,
+      // Pemilik, admin satker, dan akun penanda tangan yang ditetapkan pada pengajuan ini.
+      OR: [
+        { userId: actor.id },
+        { knowingSigner: { accountUserId: actor.id } },
+        { approverSigner: { accountUserId: actor.id } },
+        ...(actor.role === 'USER' ? [] : [{ user: unitFilter(actor, 'CUTI_VIEW') }]),
+      ],
+    },
     include: {
       user: {
         select: {

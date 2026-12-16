@@ -22,6 +22,8 @@ export async function proxy(request: NextRequest) {
   if (user?.role === 'ADMIN') {
     const read = ['GET', 'HEAD'].includes(request.method);
     if ((pathname === '/api/auth/logout' && request.method === 'POST') || (pathname === '/api/auth/me' && read)) return NextResponse.next();
+    // Persetujuan cuti: hak dicek di service (akun penanda tangan / admin satker), bukan izin modul.
+    if (/^\/(api\/leave-approvals(\/[^/]+)?|approvals)$/.test(pathname)) return NextResponse.next();
     if (pathname === '/api/admin/impersonate/stop' && request.method === 'POST' && admin?.role === 'SUPERADMIN') return NextResponse.next();
     if (read && ['/dashboard', '/admin', '/admin/dashboard'].includes(pathname)) {
       const home = adminHome(user);
@@ -29,7 +31,7 @@ export async function proxy(request: NextRequest) {
     }
     return scopedRouteAllowed(user, pathname, request.method) ? NextResponse.next() : forbidden();
   }
-  if (/^\/(admin|dashboard|profile|leave-requests|spkl|laporan)(\/|$)/.test(pathname)) {
+  if (/^\/(admin|dashboard|profile|leave-requests|spkl|laporan|approvals)(\/|$)/.test(pathname)) {
     if (!user) return redirect('/login');
     if (pathname.startsWith('/admin') && user.role !== 'SUPERADMIN') return redirect('/dashboard');
   }

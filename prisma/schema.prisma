@@ -39,6 +39,14 @@ enum LeaveStatus {
   DONE
 }
 
+/// Posisi alur persetujuan cuti: pengaju → admin → Mengetahui → Menyetujui → selesai.
+enum LeaveStage {
+  ADMIN
+  KNOWING
+  APPROVER
+  FINISHED
+}
+
 enum WorkType {
   NON_SHIFT
   SHIFT
@@ -97,6 +105,9 @@ model User {
   spklItems       SpklItem[]
   signedDocuments SignedDocument[]
   cutiSignerLinks CutiSignerUser[]
+  /// Penanda tangan cuti yang login memakai akun ini (untuk menyetujui).
+  cutiSignerAccounts CutiSigner[] @relation("CutiSignerAccount")
+  leaveApprovals  LeaveApproval[]
   passwordResets  PasswordResetToken[]
   emailVerifications EmailVerificationToken[]
   impersonationsAsAdmin  ImpersonationLog[] @relation("ImpersonationAdmin")
@@ -182,16 +193,45 @@ model LeaveRequest {
   adminNote      String?
   /// ID pesan notifikasi Telegram (channel) untuk pengajuan ini; dihapus saat CANCELLED.
   telegramMessageId Int?
+  stage          LeaveStage         @default(ADMIN)
+  /// Penanda tangan yang ditetapkan admin saat meneruskan pengajuan.
+  knowingSignerId  String?
+  approverSignerId String?
   createdAt      DateTime           @default(now())
   updatedAt      DateTime           @updatedAt
   deletedAt      DateTime?
 
   user           User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  knowingSigner  CutiSigner?        @relation("LeaveKnowing", fields: [knowingSignerId], references: [id], onDelete: SetNull)
+  approverSigner CutiSigner?        @relation("LeaveApprover", fields: [approverSignerId], references: [id], onDelete: SetNull)
+  approvals      LeaveApproval[]
   requestTypes   LeaveRequestType[]
   quotaHistories LeaveQuotaHistory[]
   segments       LeaveRequestSegment[]
 
+  @@index([stage, knowingSignerId])
+  @@index([stage, approverSignerId])
   @@map("leave_requests")
+}
+
+/// Jejak tracking persetujuan cuti (satu baris per keputusan).
+model LeaveApproval {
+  id             String     @id @default(uuid())
+  leaveRequestId String
+  step           LeaveStage
+  /// APPROVE atau REJECT.
+  action         String
+  actorId        String?
+  /// Nama yang tampil di tracking (penanda tangan / admin), disalin saat keputusan.
+  actorName      String
+  note           String?
+  createdAt      DateTime   @default(now())
+
+  leaveRequest LeaveRequest @relation(fields: [leaveRequestId], references: [id], onDelete: Cascade)
+  actor        User?        @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([leaveRequestId, createdAt])
+  @@map("leave_approvals")
 }
 
 /// Rentang tanggal per pengajuan cuti. Satu pengajuan bisa berisi beberapa
@@ -347,10 +387,15 @@ model CutiSigner {
   isActive   Boolean         @default(true)
   isDefault  Boolean         @default(false)
   sortOrder  Int             @default(0)
+  /// Akun login penanda tangan ini (yang menekan Setujui/Tolak).
+  accountUserId String?
   createdAt  DateTime        @default(now())
   updatedAt  DateTime        @updatedAt
 
-  users CutiSignerUser[]
+  users            CutiSignerUser[]
+  account          User?          @relation("CutiSignerAccount", fields: [accountUserId], references: [id], onDelete: SetNull)
+  knowingRequests  LeaveRequest[] @relation("LeaveKnowing")
+  approverRequests LeaveRequest[] @relation("LeaveApprover")
 
   @@index([role, isActive])
   @@map("cuti_signers")
