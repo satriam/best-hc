@@ -64,6 +64,7 @@ export default function ApprovalsTodoPage() {
       setMessage(`${done} pengajuan ${approve ? 'disetujui' : 'ditolak'}${done < results.length ? `, ${results.length - done} gagal` : ''}.`);
       setRejectOpen(false); setNote('');
       load();
+      window.dispatchEvent(new Event('approvals:changed'));
     } catch (e) {
       setMessage(e instanceof Error ? e.message : 'Gagal memproses');
     } finally {

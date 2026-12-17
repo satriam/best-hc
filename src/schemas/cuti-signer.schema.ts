@@ -18,8 +18,6 @@ export const cutiSignerSchema = z.object({
     .max(50, 'Maksimal 50 user')
     .optional()
     .default([]),
-  /** Akun login penanda tangan (yang menekan Setujui di tracking cuti). */
-  accountUserId: z.string().uuid('ID akun tidak valid').optional().nullable(),
   isActive: z.boolean().optional().default(true),
   isDefault: z.boolean().optional().default(false),
   sortOrder: z.number().int().min(0).optional().default(0),
@@ -44,7 +42,6 @@ export const updateCutiSignerSchema = z
     workUnit: z.string().trim().max(50, 'Satuan kerja maksimal 50 karakter').optional().nullable(),
     /** Tanpa `.default()`: `[]` = lepas semua tautan, key tidak dikirim = jangan sentuh relasi. */
     userIds: z.array(z.string().uuid('ID user tidak valid')).max(50, 'Maksimal 50 user').optional(),
-    accountUserId: z.string().uuid('ID akun tidak valid').optional().nullable(),
     isActive: z.boolean().optional(),
     isDefault: z.boolean().optional(),
     sortOrder: z.number().int().min(0).optional(),

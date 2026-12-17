@@ -438,10 +438,15 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
 function ApprovalNavItem({ active, onNavigate }: { active: boolean; onNavigate?: () => void }) {
   const [state, setState] = useState<{ isSigner: boolean; pending: number }>({ isSigner: false, pending: 0 });
   useEffect(() => {
-    fetch('/api/leave-approvals')
-      .then(res => (res.ok ? res.json() : null))
-      .then(json => json?.success && setState({ isSigner: !!json.canApprove, pending: json.data.length }))
-      .catch(() => {});
+    const load = () =>
+      fetch('/api/leave-approvals')
+        .then(res => (res.ok ? res.json() : null))
+        .then(json => json?.success && setState({ isSigner: !!json.canApprove, pending: json.data.length }))
+        .catch(() => {});
+    load();
+    // Halaman To Do mengirim event ini setelah setujui/tolak, supaya angka langsung berubah.
+    window.addEventListener('approvals:changed', load);
+    return () => window.removeEventListener('approvals:changed', load);
   }, [active]);
   if (!state.isSigner && !state.pending) return null;
   return (
