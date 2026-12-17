@@ -1,6 +1,7 @@
 import type { AdminActor } from '@/lib/admin-permissions';
 import { signerScope, requireSignerUnit, checkSignerLinks, signerSearch, forActor } from './signer-scope';
 import { prisma } from '@/lib/db';
+import { accountsByNip } from '@/lib/signer-account';
 import { Prisma, CutiSignerRole } from '@prisma/client';
 import {
   CutiSignerInput,
@@ -32,8 +33,6 @@ const signerSelect = {
   isActive: true,
   isDefault: true,
   sortOrder: true,
-  accountUserId: true,
-  account: { select: { id: true, name: true, email: true } },
   createdAt: true,
   updatedAt: true,
   users: {
@@ -91,10 +90,16 @@ export async function pageCutiSigners(
     orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }, { id: 'asc' }],
   });
   return {
-    data: rows.map(row => serializeCutiSigner(forActor(actor, row))),
+    data: await withAccount(rows.map(row => serializeCutiSigner(forActor(actor, row)))),
     pagination: { page, pages, total, limit },
     counts: Object.fromEntries(groups.map(group => [group.role, group._count._all])),
   };
+}
+
+/** Akun login penanda tangan dicari lewat NIP yang sama (tampil di master). */
+async function withAccount<T extends { nip: string | null }>(rows: T[]) {
+  const map = await accountsByNip(rows.map(row => row.nip));
+  return rows.map(row => ({ ...row, account: map.get(row.nip?.trim().toLowerCase() ?? '') ?? null }));
 }
 
 export async function getAllCutiSigners(filter: CutiSignerFilter, actor: AdminActor & { id?: string }) {
@@ -109,13 +114,13 @@ export async function getAllCutiSigners(filter: CutiSignerFilter, actor: AdminAc
   });
 
   if (actor.role === 'USER') rows.forEach(row => { row.users = row.users.filter(link => link.userId === actor.id); });
-  return rows.map(row => serializeCutiSigner(forActor(actor, row)));
+  return withAccount(rows.map(row => serializeCutiSigner(forActor(actor, row))));
 }
 
 export async function getCutiSignerById(id: string, actor: AdminActor & { id?: string }) {
   const row = await prisma.cutiSigner.findFirst({ where: { id, ...(actor.role === 'USER' ? { isActive: true } : signerScope(actor)) }, select: signerSelect });
   if (row && actor.role === 'USER') row.users = row.users.filter(link => link.userId === actor.id);
-  return row ? serializeCutiSigner(forActor(actor, row)) : null;
+  return row ? (await withAccount([serializeCutiSigner(forActor(actor, row))]))[0] : null;
 }
 
 /**
@@ -171,7 +176,6 @@ export async function createCutiSigner(input: CutiSignerInput, actor: AdminActor
 
   return prisma.$transaction(async (tx) => {
     await checkSignerLinks(tx, actor, userIds);
-    if (input.accountUserId) await checkSignerLinks(tx, actor, [input.accountUserId]);
     if (input.isDefault) {
       await tx.cutiSigner.updateMany({
         where: { role: input.role, workUnit: input.workUnit ? { equals: input.workUnit.trim(), mode: 'insensitive' } : null, isDefault: true, AND: signerScope(actor, true) },
@@ -190,7 +194,6 @@ export async function createCutiSigner(input: CutiSignerInput, actor: AdminActor
         isActive: input.isActive ?? true,
         isDefault: input.isDefault ?? false,
         sortOrder: input.sortOrder ?? 0,
-        accountUserId: input.accountUserId ?? null,
         ...(userIds.length > 0
           ? { users: { create: userIds.map((userId) => ({ userId })) } }
           : {}),
@@ -239,10 +242,6 @@ export async function updateCutiSigner(id: string, input: UpdateCutiSignerInput,
   if (has('isActive') && input.isActive !== undefined) data.isActive = input.isActive;
   if (has('isDefault') && input.isDefault !== undefined) data.isDefault = input.isDefault;
   if (has('sortOrder') && input.sortOrder !== undefined) data.sortOrder = input.sortOrder;
-  if (Object.prototype.hasOwnProperty.call(input, 'accountUserId')) {
-    if (input.accountUserId) await checkSignerLinks(tx, actor, [input.accountUserId]);
-    data.accountUserId = input.accountUserId ?? null;
-  }
 
   if (Object.keys(data).length === 0 && !replaceUsers) {
     throw new Error('Tidak ada data yang diubah');

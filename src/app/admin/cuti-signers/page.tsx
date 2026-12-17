@@ -36,7 +36,6 @@ interface SignerFormState {
   workUnit: string;
   /** Satu penanda tangan boleh terhubung ke banyak user akun. */
   userIds: string[];
-  accountUserId: string;
   isDefault: boolean;
   isActive: boolean;
   sortOrder: string;
@@ -65,7 +64,6 @@ const EMPTY_FORM: SignerFormState = {
   department: '',
   workUnit: '',
   userIds: [],
-  accountUserId: '',
   isDefault: false,
   isActive: true,
   sortOrder: '0',
@@ -232,7 +230,6 @@ export default function CutiSignersPage() {
       department: signer.department ?? '',
       workUnit: signer.workUnit ?? '',
       userIds: signer.userIdList ?? (signer.users ?? []).map((user) => user.userId),
-      accountUserId: signer.accountUserId ?? '',
       isDefault: signer.isDefault,
       isActive: signer.isActive,
       sortOrder: String(signer.sortOrder ?? 0),
@@ -258,7 +255,6 @@ export default function CutiSignersPage() {
         department: form.department.trim() || null,
         workUnit: form.workUnit.trim() || null,
         userIds: form.userIds,
-        accountUserId: form.accountUserId || null,
         isDefault: form.isDefault,
         isActive: form.isActive,
         sortOrder: Number(form.sortOrder) || 0,
@@ -586,7 +582,7 @@ export default function CutiSignersPage() {
                     <td className="px-5 py-4">
                       <p className="font-bold text-slate-900">{signer.name}</p>
                       <p className={`text-[10px] font-semibold ${signer.account ? 'text-emerald-700' : 'text-amber-700'}`}>
-                        {signer.account ? `Akun: ${signer.account.name}` : 'Belum ada akun login'}
+                        {signer.account ? `Akun: ${signer.account.name}` : signer.nip ? `Belum ada user dengan NIP ${signer.nip}` : 'Isi NIP untuk menghubungkan akun'}
                       </p>
                       {signer.department && (
                         <p className="text-[10px] text-slate-500 truncate max-w-[220px]">
@@ -793,26 +789,6 @@ export default function CutiSignersPage() {
               }
               placeholder="FORESTRY MGMT & WATERSHED REH DEPT. HEAD"
             />
-            <div className="sm:col-span-2">
-              <label htmlFor="signer-account" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                Akun login penanda tangan
-              </label>
-              <select
-                id="signer-account"
-                value={form.accountUserId}
-                onChange={(event) => setForm((current) => ({ ...current, accountUserId: event.target.value }))}
-                className="w-full h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
-              >
-                <option value="">Belum ada akun (tidak bisa menyetujui di aplikasi)</option>
-                {editing?.account && !selectableUsers.some((user) => user.id === editing.account?.id) && (
-                  <option value={editing.account.id}>{editing.account.name} ({editing.account.email})</option>
-                )}
-                {selectableUsers.map((user) => <option key={user.id} value={user.id}>{user.name} ({user.email})</option>)}
-              </select>
-              <p className="mt-1 text-[10px] text-slate-500">
-                Akun ini yang menekan Setujui/Tolak di tracking cuti saat giliran {form.role === 'KNOWING' ? 'Mengetahui' : 'Menyetujui'}.
-              </p>
-            </div>
             <div className="sm:col-span-2">
               <label htmlFor="signer-user" className="block text-xs font-semibold text-slate-700 mb-1.5">
                 Terhubung User (opsional — bisa lebih dari satu)

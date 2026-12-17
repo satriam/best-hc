@@ -34,8 +34,7 @@ export interface CutiSigner {
   userIdList: string[];
   /** false = baris master satker lain: admin hanya melihat, tidak bisa mengubah. */
   canManage?: boolean;
-  /** Akun login penanda tangan (menyetujui di tracking). */
-  accountUserId?: string | null;
+  /** Akun login penanda tangan, dicocokkan lewat NIP yang sama. */
   account?: { id: string; name: string; email: string } | null;
   createdAt?: string;
   updatedAt?: string;

@@ -2,6 +2,7 @@ import { CutiSignerRole, LeaveStage, LeaveStatus, Prisma } from '@prisma/client'
 import { prisma } from '@/lib/db';
 import { scopedPermission, unitFilter, type AdminActor } from '@/lib/admin-permissions';
 import { updateLeaveStatus } from '@/services/leave.service';
+import { nipOf, signerWithNip, withAccountIds } from '@/lib/signer-account';
 
 /**
  * Alur persetujuan cuti:
@@ -17,7 +18,7 @@ const OPEN: LeaveStatus[] = [LeaveStatus.ON_PROGRESS, LeaveStatus.APPROVED];
 // DONE/REJECTED lewat updateLeaveStatus (urus kuota) atas nama sistem, setelah hak aktor dicek di sini.
 const SYSTEM: Actor = { id: 'system', role: 'SUPERADMIN' };
 
-const signerSelect = { id: true, role: true, name: true, nip: true, position: true, accountUserId: true } as const;
+const signerSelect = { id: true, role: true, name: true, nip: true, position: true } as const;
 const trackingSelect = {
   id: true, userId: true, status: true, stage: true, createdAt: true,
   user: { select: { name: true, workUnit: true } },
@@ -26,6 +27,16 @@ const trackingSelect = {
   approvals: { select: { id: true, step: true, action: true, actorName: true, note: true, createdAt: true }, orderBy: { createdAt: 'asc' } },
 } satisfies Prisma.LeaveRequestSelect;
 type TrackingRow = Prisma.LeaveRequestGetPayload<{ select: typeof trackingSelect }>;
+type Signer = Prisma.CutiSignerGetPayload<{ select: typeof signerSelect }>;
+
+/** Baca pengajuan + akun penanda tangan (dicocokkan lewat NIP). */
+async function loadRow(id: string) {
+  const row = await prisma.leaveRequest.findFirst({ where: { id, deletedAt: null }, select: trackingSelect });
+  if (!row) return null;
+  const [knowingSigner, approverSigner] = await withAccountIds<Signer>([row.knowingSigner, row.approverSigner]);
+  return { ...row, knowingSigner, approverSigner };
+}
+type Row = NonNullable<Awaited<ReturnType<typeof loadRow>>>;
 
 /** Admin yang boleh memutuskan langkah ADMIN untuk pengajuan user di satkernya. */
 async function adminInScope(actor: Actor, userId: string) {
@@ -35,7 +46,7 @@ async function adminInScope(actor: Actor, userId: string) {
 }
 
 /** Langkah yang boleh diputuskan aktor sekarang (null = hanya melihat). */
-export function actionableStep(row: Pick<TrackingRow, 'status' | 'stage' | 'knowingSigner' | 'approverSigner'>, actorId: string, isAdmin: boolean): LeaveStage | null {
+export function actionableStep(row: Pick<Row, 'status' | 'stage' | 'knowingSigner' | 'approverSigner'>, actorId: string, isAdmin: boolean): LeaveStage | null {
   if (!OPEN.includes(row.status)) return null;
   if (row.stage === LeaveStage.ADMIN) return isAdmin ? LeaveStage.ADMIN : null;
   if (row.stage === LeaveStage.KNOWING) return row.knowingSigner?.accountUserId === actorId ? LeaveStage.KNOWING : null;
@@ -54,12 +65,12 @@ export async function resolveSigners(applicantId: string) {
     (await prisma.cutiSigner.findFirst({ where: { role, isActive: true, users: { some: { userId: applicantId } } }, select: signerSelect, orderBy: [{ isDefault: 'desc' }, { sortOrder: 'asc' }] })) ??
     (unit ? await prisma.cutiSigner.findFirst({ where: { role, isActive: true, isDefault: true, workUnit: { equals: unit, mode: 'insensitive' } }, select: signerSelect }) : null) ??
     (await prisma.cutiSigner.findFirst({ where: { role, isActive: true, isDefault: true }, select: signerSelect, orderBy: { sortOrder: 'asc' } }));
-  const [knowing, approver] = await Promise.all([pick(CutiSignerRole.KNOWING), pick(CutiSignerRole.APPROVER)]);
+  const [knowing, approver] = await withAccountIds<Signer>(await Promise.all([pick(CutiSignerRole.KNOWING), pick(CutiSignerRole.APPROVER)]));
   return { knowing, approver };
 }
 
 export async function getTracking(id: string, actor: Actor) {
-  const row = await prisma.leaveRequest.findFirst({ where: { id, deletedAt: null }, select: trackingSelect });
+  const row = await loadRow(id);
   if (!row) return null;
   const isAdmin = await adminInScope(actor, row.userId);
   const isSigner = [row.knowingSigner?.accountUserId, row.approverSigner?.accountUserId].includes(actor.id);
@@ -77,7 +88,7 @@ export interface DecisionInput {
 }
 
 export async function decide(id: string, actor: Actor, input: DecisionInput) {
-  const row = await prisma.leaveRequest.findFirst({ where: { id, deletedAt: null }, select: trackingSelect });
+  const row = await loadRow(id);
   if (!row) throw new Error('Pengajuan cuti tidak ditemukan');
   const step = actionableStep(row, actor.id, await adminInScope(actor, row.userId));
   if (!step) throw new Error('Forbidden: bukan giliran Anda memutuskan pengajuan ini');
@@ -95,7 +106,7 @@ export async function decide(id: string, actor: Actor, input: DecisionInput) {
   if (step === LeaveStage.ADMIN) {
     const { knowing, approver } = await resolveSigners(row.userId);
     if (!knowing || !approver) throw new Error(`Penanda tangan ${!knowing ? 'Mengetahui' : 'Menyetujui'} belum ada. Hubungkan pemohon atau tandai default di Master Penanda Tangan Cuti.`);
-    for (const signer of [knowing, approver]) if (!signer.accountUserId) throw new Error(`${signer.name} belum punya akun login. Atur di Master Penanda Tangan Cuti.`);
+    for (const signer of [knowing, approver]) if (!signer.accountUserId) throw new Error(`${signer.name} belum punya akun login dengan NIP ${signer.nip ?? '(kosong)'}. Buat user dengan NIP yang sama.`);
     await prisma.$transaction(async (tx) => {
       // where stage = ADMIN: dua klik bersamaan tidak meneruskan dua kali.
       const moved = await tx.leaveRequest.updateMany({ where: { id, stage: LeaveStage.ADMIN, status: { in: OPEN } }, data: { stage: LeaveStage.KNOWING, knowingSignerId: knowing.id, approverSignerId: approver.id } });
@@ -132,13 +143,17 @@ function adminTodoScope(actor: Actor): Prisma.LeaveRequestWhereInput | null {
 /** To do persetujuan akun ini: giliran admin satker, Mengetahui, atau Menyetujui. */
 export async function myTodo(actor: Actor) {
   const adminScope = adminTodoScope(actor);
+  // Akun penanda tangan dikenali lewat NIP akun yang login.
+  const nip = await nipOf(actor.id);
   const [rows, signerCount] = await Promise.all([
     prisma.leaveRequest.findMany({
       where: {
         deletedAt: null, status: { in: OPEN },
         OR: [
-          { stage: LeaveStage.KNOWING, knowingSigner: { accountUserId: actor.id } },
-          { stage: LeaveStage.APPROVER, approverSigner: { accountUserId: actor.id } },
+          ...(nip ? [
+            { stage: LeaveStage.KNOWING, knowingSigner: signerWithNip(nip) },
+            { stage: LeaveStage.APPROVER, approverSigner: signerWithNip(nip) },
+          ] : []),
           ...(adminScope ? [{ stage: LeaveStage.ADMIN, ...adminScope }] : []),
         ],
       },
@@ -149,7 +164,7 @@ export async function myTodo(actor: Actor) {
       },
       orderBy: { createdAt: 'asc' },
     }),
-    prisma.cutiSigner.count({ where: { accountUserId: actor.id, isActive: true } }),
+    nip ? prisma.cutiSigner.count({ where: { ...signerWithNip(nip), isActive: true } }) : 0,
   ]);
   return { data: rows, canApprove: !!adminScope || signerCount > 0 };
 }

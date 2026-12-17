@@ -3,6 +3,7 @@ import { type AdminActor, unitFilter } from '@/lib/admin-permissions';
 import { prisma } from '@/lib/db';
 import { LeaveStatus, QuotaHistoryType, CalculationType, Prisma } from '@prisma/client';
 import { calculateLeaveDays } from '@/lib/calculation';
+import { nipOf, signerWithNip } from '@/lib/signer-account';
 import { getHolidayDatesSet } from '@/services/holiday.service';
 import { attachEvidence, WithEvidence } from '@/services/signed-document.service';
 import { CreateLeaveRequestPayload, formatDateId, rangesOverlap } from '@/schemas/leave.schema';
@@ -1458,14 +1459,15 @@ export async function getLeaveRequests(
 }
 
 export async function getLeaveRequestById(id: string, actor: AdminActor & { id: string }) {
+  const actorNip = actor.role === 'SUPERADMIN' ? null : await nipOf(actor.id);
   const request = await prisma.leaveRequest.findFirst({
     where: actor.role === 'SUPERADMIN' ? { id, deletedAt: null } : {
       id, deletedAt: null,
       // Pemilik, admin satker, dan akun penanda tangan yang ditetapkan pada pengajuan ini.
       OR: [
         { userId: actor.id },
-        { knowingSigner: { accountUserId: actor.id } },
-        { approverSigner: { accountUserId: actor.id } },
+        // Penanda tangan dikenali lewat NIP akun yang login.
+        ...(actorNip ? [{ knowingSigner: signerWithNip(actorNip) }, { approverSigner: signerWithNip(actorNip) }] : []),
         ...(actor.role === 'USER' ? [] : [{ user: unitFilter(actor, 'CUTI_VIEW') }]),
       ],
     },
