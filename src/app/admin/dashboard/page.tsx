@@ -8,7 +8,6 @@ import { Card } from '@/components/ui/Card';
 import { StatusBadge } from '@/components/ui/Badge';
 import { formatDate } from '@/lib/utils';
 import { ArrowUpRight } from 'lucide-react';
-import { ResetNotificationsButton } from '@/components/admin/ResetNotificationsButton';
 
 export default async function AdminDashboardPage() {
   const session = await getSession();
@@ -29,16 +28,13 @@ export default async function AdminDashboardPage() {
 
   return (
     <div className="space-y-8">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight">
-            Dashboard Administrator
-          </h1>
-          <p className="text-xs text-slate-500 mt-1">
-            Ringkasan statistik karyawan, permohonan cuti, dan persetujuan HCM Best HCM.
-          </p>
-        </div>
-        <ResetNotificationsButton />
+      <div>
+        <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight">
+          Dashboard Administrator
+        </h1>
+        <p className="text-xs text-slate-500 mt-1">
+          Ringkasan statistik karyawan, permohonan cuti, dan persetujuan HCM Best HCM.
+        </p>
       </div>
 
       {/* 6 Stats Cards */}
