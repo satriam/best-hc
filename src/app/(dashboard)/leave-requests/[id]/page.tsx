@@ -1220,7 +1220,10 @@ export default function LeaveRequestDetailPage({
           const knowingNip = esc(knowingSigner?.nip || '8913230864');
           const longDate = (value: string) => new Date(value).toLocaleDateString('id-ID', { day: '2-digit', month: 'long', year: 'numeric' });
           // Pemohon "menandatangani" saat mengirim (tanggal pengajuan); dibatalkan = tanpa cap.
+          // Mengetahui manual: semua area tanda tangan kosong, ditandatangani langsung setelah dicetak.
+          const manualSign = !!assigned.KNOWING?.manualSign;
           const approvedAt = (step: 'KNOWING' | 'APPROVER' | 'APPLICANT') => {
+            if (manualSign) return '';
             if (step === 'APPLICANT') return tracking && tracking.status !== 'CANCELLED' ? longDate(tracking.createdAt) : '';
             const log = tracking?.approvals.filter((a) => a.step === step && a.action === 'APPROVE').at(-1);
             return log ? longDate(log.createdAt) : '';

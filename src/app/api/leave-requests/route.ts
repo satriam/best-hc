@@ -8,6 +8,7 @@ import { featureForbidden } from '@/services/feature.service';
 import { prisma } from '@/lib/db';
 import { formatDateId } from '@/schemas/leave.schema';
 import { notifyLeaveCreated } from '@/lib/telegram';
+import { notifyAdminsOfNewRequest } from '@/services/leave-approval.service';
 
 export async function GET(request: Request) {
   const session = await getSession();
@@ -91,6 +92,13 @@ export async function POST(request: Request) {
     if (telegramMessageId) {
       await prisma.leaveRequest.update({ where: { id: result.id }, data: { telegramMessageId } });
     }
+    await notifyAdminsOfNewRequest({
+      requestId: result.id,
+      applicantId: targetUserId,
+      applicantName: owner?.name ?? 'Karyawan',
+      period: `${formatDateId(result.startDate)} - ${formatDateId(result.endDate)}`,
+      exceptUserId: session.id,
+    });
 
     return NextResponse.json({
       success: true,

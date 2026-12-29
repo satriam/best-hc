@@ -405,6 +405,13 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
                 active={pathname === '/admin/cuti-signers'}
                 onNavigate={onNavigate}
               />
+              <NavItem
+                href="/admin/tracking"
+                icon={<FileSignature className="w-4 h-4" />}
+                label="Perbaiki Tracking"
+                active={pathname === '/admin/tracking'}
+                onNavigate={onNavigate}
+              />
             </div>
           </>
         )}

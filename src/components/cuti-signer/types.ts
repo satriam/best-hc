@@ -29,6 +29,8 @@ export interface CutiSigner {
   workUnit: string | null;
   isActive: boolean;
   isDefault: boolean;
+  /** true = tidak setuju lewat web, formulir dicetak dan ditandatangani manual. */
+  manualSign?: boolean;
   sortOrder: number;
   users: CutiSignerUserLink[];
   userIdList: string[];

@@ -3,6 +3,7 @@ import { prisma } from '@/lib/db';
 import { scopedPermission, unitFilter, type AdminActor } from '@/lib/admin-permissions';
 import { updateLeaveStatus } from '@/services/leave.service';
 import { nipOf, signerWithNip, withAccountIds } from '@/lib/signer-account';
+import { pushNotification, clearPendingNotifications } from '@/lib/notifier';
 
 /**
  * Alur persetujuan cuti:
@@ -18,7 +19,7 @@ const OPEN: LeaveStatus[] = [LeaveStatus.ON_PROGRESS, LeaveStatus.APPROVED];
 // DONE/REJECTED lewat updateLeaveStatus (urus kuota) atas nama sistem, setelah hak aktor dicek di sini.
 const SYSTEM: Actor = { id: 'system', role: 'SUPERADMIN' };
 
-const signerSelect = { id: true, role: true, name: true, nip: true, position: true } as const;
+const signerSelect = { id: true, role: true, name: true, nip: true, position: true, manualSign: true } as const;
 const trackingSelect = {
   id: true, userId: true, status: true, stage: true, createdAt: true,
   user: { select: { name: true, workUnit: true } },
@@ -45,10 +46,26 @@ async function adminInScope(actor: Actor, userId: string) {
   return !!await prisma.user.findFirst({ where: { id: userId, ...unitFilter(actor, 'CUTI_UPDATE') }, select: { id: true } });
 }
 
+/** Beri tahu admin yang berhak memproses langkah ADMIN bahwa ada pengajuan baru (lonceng). Tidak pernah melempar. */
+export async function notifyAdminsOfNewRequest(input: { applicantId: string; applicantName: string; period: string; requestId: string; exceptUserId?: string }) {
+  try {
+    const admins = await prisma.user.findMany({
+      where: { role: { in: ['SUPERADMIN', 'ADMIN'] }, deletedAt: null, id: { not: input.exceptUserId ?? input.applicantId } },
+      select: { id: true, role: true, satkerScope: true, adminPermissions: true },
+    });
+    const eligible = (await Promise.all(admins.map(async admin => (await adminInScope(admin, input.applicantId)) ? admin.id : null))).filter((id): id is string => !!id);
+    await Promise.all(eligible.map(id => pushNotification(id, { title: 'Pengajuan cuti baru', body: `${input.applicantName}: ${input.period}`, url: `/approvals?req=${input.requestId}` })));
+  } catch (error) {
+    console.warn('[notifier] gagal memberi tahu admin', error);
+  }
+}
+
 /** Langkah yang boleh diputuskan aktor sekarang (null = hanya melihat). */
-export function actionableStep(row: Pick<Row, 'status' | 'stage' | 'knowingSigner' | 'approverSigner'>, actorId: string, isAdmin: boolean): LeaveStage | null {
+export function actionableStep(row: Pick<Row, 'status' | 'stage' | 'knowingSigner' | 'approverSigner'>, actorId: string, isAdmin: boolean, isSuperadmin = false): LeaveStage | null {
   if (!OPEN.includes(row.status)) return null;
   if (row.stage === LeaveStage.ADMIN) return isAdmin ? LeaveStage.ADMIN : null;
+  // Superadmin boleh memutuskan langkah penanda tangan yang tertahan.
+  if (isSuperadmin && (row.stage === LeaveStage.KNOWING || row.stage === LeaveStage.APPROVER)) return row.stage;
   if (row.stage === LeaveStage.KNOWING) return row.knowingSigner?.accountUserId === actorId ? LeaveStage.KNOWING : null;
   if (row.stage === LeaveStage.APPROVER) return row.approverSigner?.accountUserId === actorId ? LeaveStage.APPROVER : null;
   return null;
@@ -77,7 +94,7 @@ export async function getTracking(id: string, actor: Actor) {
   const canView = row.userId === actor.id || isSigner || isAdmin ||
     (actor.role === 'ADMIN' && scopedPermission(actor, 'CUTI_VIEW') && !!await prisma.user.findFirst({ where: { id: row.userId, ...unitFilter(actor, 'CUTI_VIEW') }, select: { id: true } }));
   if (!canView) return null;
-  const canAct = actionableStep(row, actor.id, isAdmin);
+  const canAct = actionableStep(row, actor.id, isAdmin, actor.role === 'SUPERADMIN');
   // Sebelum diteruskan admin: tampilkan penanda tangan yang akan dipakai (otomatis).
   return { ...row, canAct, planned: row.stage === LeaveStage.ADMIN && OPEN.includes(row.status) ? await resolveSigners(row.userId) : null };
 }
@@ -90,7 +107,7 @@ export interface DecisionInput {
 export async function decide(id: string, actor: Actor, input: DecisionInput) {
   const row = await loadRow(id);
   if (!row) throw new Error('Pengajuan cuti tidak ditemukan');
-  const step = actionableStep(row, actor.id, await adminInScope(actor, row.userId));
+  const step = actionableStep(row, actor.id, await adminInScope(actor, row.userId), actor.role === 'SUPERADMIN');
   if (!step) throw new Error('Forbidden: bukan giliran Anda memutuskan pengajuan ini');
   const me = await prisma.user.findUnique({ where: { id: actor.id }, select: { name: true } });
   const note = input.note?.trim() || null;
@@ -100,12 +117,29 @@ export async function decide(id: string, actor: Actor, input: DecisionInput) {
   if (!input.approve) {
     await updateLeaveStatus(id, LeaveStatus.REJECTED, note, SYSTEM);
     await prisma.$transaction(tx => log(tx, 'REJECT'));
+    await clearPendingNotifications(id);
+    await pushNotification(row.userId, { title: 'Pengajuan cuti ditolak', body: note ?? undefined, url: `/leave-requests/${id}` });
     return { status: LeaveStatus.REJECTED, stage: step };
   }
 
   if (step === LeaveStage.ADMIN) {
     const { knowing, approver } = await resolveSigners(row.userId);
     if (!knowing || !approver) throw new Error(`Penanda tangan ${!knowing ? 'Mengetahui' : 'Menyetujui'} belum ada. Hubungkan pemohon atau tandai default di Master Penanda Tangan Cuti.`);
+    if (knowing.manualSign) {
+      // Mengetahui manual: web berhenti di admin. Cuti langsung selesai (kuota terpotong), formulir dicetak dan ditandatangani manual.
+      const moved = await prisma.leaveRequest.updateMany({ where: { id, stage: LeaveStage.ADMIN, status: { in: OPEN } }, data: { stage: LeaveStage.FINISHED, knowingSignerId: knowing.id, approverSignerId: approver.id } });
+      if (!moved.count) throw new Error('Pengajuan sudah diproses');
+      try {
+        await updateLeaveStatus(id, LeaveStatus.DONE, note, SYSTEM);
+      } catch (error) {
+        await prisma.leaveRequest.update({ where: { id }, data: { stage: LeaveStage.ADMIN } });
+        throw error;
+      }
+      await prisma.$transaction(tx => log(tx, 'APPROVE'));
+      await clearPendingNotifications(id);
+      await pushNotification(row.userId, { title: 'Pengajuan cuti disetujui, silakan cetak', url: `/leave-requests/${id}` });
+      return { status: LeaveStatus.DONE, stage: LeaveStage.FINISHED };
+    }
     for (const signer of [knowing, approver]) if (!signer.accountUserId) throw new Error(`${signer.name} belum punya akun login dengan NIP ${signer.nip ?? '(kosong)'}. Buat user dengan NIP yang sama.`);
     await prisma.$transaction(async (tx) => {
       // where stage = ADMIN: dua klik bersamaan tidak meneruskan dua kali.
@@ -113,6 +147,8 @@ export async function decide(id: string, actor: Actor, input: DecisionInput) {
       if (!moved.count) throw new Error('Pengajuan sudah diproses');
       await log(tx, 'APPROVE');
     });
+    await clearPendingNotifications(id);
+    await pushNotification(knowing.accountUserId, { title: 'Pengajuan cuti menunggu persetujuan Anda', body: `${row.user.name} (Mengetahui)`, url: `/approvals?req=${id}` });
     return { status: row.status, stage: LeaveStage.KNOWING };
   }
 
@@ -130,6 +166,9 @@ export async function decide(id: string, actor: Actor, input: DecisionInput) {
     }
   }
   await prisma.$transaction(tx => log(tx, 'APPROVE'));
+  await clearPendingNotifications(id);
+  if (next === LeaveStage.FINISHED) await pushNotification(row.userId, { title: 'Pengajuan cuti disetujui', url: `/leave-requests/${id}` });
+  else await pushNotification(row.approverSigner?.accountUserId, { title: 'Pengajuan cuti menunggu persetujuan Anda', body: `${row.user.name} (Menyetujui)`, url: `/approvals?req=${id}` });
   return { status: next === LeaveStage.FINISHED ? LeaveStatus.DONE : row.status, stage: next };
 }
 
@@ -155,6 +194,7 @@ export async function myTodo(actor: Actor) {
             { stage: LeaveStage.APPROVER, approverSigner: signerWithNip(nip) },
           ] : []),
           ...(adminScope ? [{ stage: LeaveStage.ADMIN, ...adminScope }] : []),
+          ...(actor.role === 'SUPERADMIN' ? [{ stage: { in: [LeaveStage.KNOWING, LeaveStage.APPROVER] } }] : []),
         ],
       },
       select: {
@@ -181,4 +221,51 @@ export async function decideMany(ids: string[], actor: Actor, input: DecisionInp
     }
   }
   return results;
+}
+
+/** Superadmin: semua pengajuan yang masih berjalan beserta posisinya (menu Perbaiki Tracking). */
+export async function listOpenTracking() {
+  const rows = await prisma.leaveRequest.findMany({
+    where: { deletedAt: null, status: { in: OPEN } },
+    select: { ...trackingSelect, startDate: true, endDate: true, totalDays: true },
+    orderBy: { createdAt: 'asc' },
+  });
+  return rows.map(({ approvals, ...row }) => ({ ...row, lastAction: approvals.at(-1) ?? null }));
+}
+
+export type FixAction = 'RESET' | 'FINISH' | 'STOP';
+
+/** Superadmin memperbaiki tracking: RESET kembali ke admin, FINISH selesaikan (kuota terpotong), STOP hentikan (ditolak). */
+export async function fixTracking(id: string, actor: Actor, action: FixAction, note?: string | null) {
+  if (actor.role !== 'SUPERADMIN') throw new Error('Forbidden: hanya superadmin');
+  const row = await prisma.leaveRequest.findFirst({ where: { id, deletedAt: null, status: { in: OPEN } }, select: { id: true, userId: true, stage: true } });
+  if (!row) throw new Error('Pengajuan tidak ditemukan atau sudah selesai');
+  const me = await prisma.user.findUnique({ where: { id: actor.id }, select: { name: true } });
+  const text = note?.trim() || null;
+  const log = (step: LeaveStage, kind: 'APPROVE' | 'REJECT') =>
+    prisma.leaveApproval.create({ data: { leaveRequestId: id, step, action: kind, actorId: actor.id, actorName: `${me?.name ?? 'Superadmin'} (perbaikan tracking)`, note: text } });
+
+  if (action === 'RESET') {
+    await prisma.leaveRequest.update({ where: { id }, data: { stage: LeaveStage.ADMIN, knowingSignerId: null, approverSignerId: null } });
+    await clearPendingNotifications(id);
+    return { stage: LeaveStage.ADMIN };
+  }
+  if (action === 'STOP') {
+    await updateLeaveStatus(id, LeaveStatus.REJECTED, text ?? 'Tracking dihentikan superadmin', SYSTEM);
+    await log(row.stage, 'REJECT');
+    await clearPendingNotifications(id);
+    await pushNotification(row.userId, { title: 'Pengajuan cuti dihentikan', body: text ?? undefined, url: `/leave-requests/${id}` });
+    return { status: LeaveStatus.REJECTED };
+  }
+  await prisma.leaveRequest.update({ where: { id }, data: { stage: LeaveStage.FINISHED } });
+  try {
+    await updateLeaveStatus(id, LeaveStatus.DONE, text, SYSTEM);
+  } catch (error) {
+    await prisma.leaveRequest.update({ where: { id }, data: { stage: row.stage } });
+    throw error;
+  }
+  await log(row.stage === LeaveStage.ADMIN ? LeaveStage.ADMIN : row.stage, 'APPROVE');
+  await clearPendingNotifications(id);
+  await pushNotification(row.userId, { title: 'Pengajuan cuti disetujui', url: `/leave-requests/${id}` });
+  return { status: LeaveStatus.DONE };
 }

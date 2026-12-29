@@ -24,6 +24,8 @@ export async function proxy(request: NextRequest) {
     if ((pathname === '/api/auth/logout' && request.method === 'POST') || (pathname === '/api/auth/me' && read)) return NextResponse.next();
     // Persetujuan cuti: hak dicek di service (akun penanda tangan / admin satker), bukan izin modul.
     if (/^\/(api\/leave-approvals(\/[^/]+)?|approvals)$/.test(pathname)) return NextResponse.next();
+    // Lonceng notifikasi: setiap akun hanya mengakses notifikasinya sendiri (disaring per sesi di route).
+    if (/^\/api\/notifications(\/stream)?$/.test(pathname)) return NextResponse.next();
     if (pathname === '/api/admin/impersonate/stop' && request.method === 'POST' && admin?.role === 'SUPERADMIN') return NextResponse.next();
     if (read && ['/dashboard', '/admin', '/admin/dashboard'].includes(pathname)) {
       const home = adminHome(user);
