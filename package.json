@@ -21,7 +21,6 @@
     "@hookform/resolvers": "^5.7.1",
     "@prisma/adapter-pg": "^7.9.1",
     "@prisma/client": "^7.9.1",
-    "@satriam/notify": "git+https://github.com/satriam/notif.git",
     "@sentry/nextjs": "^11.27.0",
     "@xmldom/xmldom": "^0.9.12",
     "bcryptjs": "^3.0.3",
