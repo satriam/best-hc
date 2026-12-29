@@ -387,6 +387,8 @@ model CutiSigner {
   isActive   Boolean         @default(true)
   isDefault  Boolean         @default(false)
   sortOrder  Int             @default(0)
+  /// true = tidak setuju lewat web: langkahnya dilewati, formulir dicetak dan ditandatangani manual.
+  manualSign Boolean         @default(false)
   /// Akun login penanda tangan ini (yang menekan Setujui/Tolak).
   accountUserId String?
   createdAt  DateTime        @default(now())
@@ -614,4 +616,20 @@ model EmailVerificationToken {
 
   @@index([userId, createdAt])
   @@map("email_verification_tokens")
+}
+
+
+/// Notifikasi lonceng. Dibaca dan ditulis oleh paket @satriam/notify (SQL langsung, bukan Prisma Client);
+/// nama kolom dan indeks harus tetap sama dengan yang dipakai paket itu.
+model Notification {
+  id        BigInt    @id @default(autoincrement())
+  userId    String    @map("user_id")
+  title     String
+  body      String    @default("")
+  url       String?
+  readAt    DateTime? @map("read_at") @db.Timestamptz(6)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([userId, id(sort: Desc)], map: "notifications_user")
+  @@map("notifications")
 }

@@ -32,6 +32,7 @@ const signerSelect = {
   workUnit: true,
   isActive: true,
   isDefault: true,
+  manualSign: true,
   sortOrder: true,
   createdAt: true,
   updatedAt: true,
@@ -193,6 +194,7 @@ export async function createCutiSigner(input: CutiSignerInput, actor: AdminActor
         workUnit: input.workUnit?.trim() || null,
         isActive: input.isActive ?? true,
         isDefault: input.isDefault ?? false,
+        manualSign: input.manualSign ?? false,
         sortOrder: input.sortOrder ?? 0,
         ...(userIds.length > 0
           ? { users: { create: userIds.map((userId) => ({ userId })) } }
@@ -241,6 +243,7 @@ export async function updateCutiSigner(id: string, input: UpdateCutiSignerInput,
   if (has('workUnit')) data.workUnit = input.workUnit?.trim() || null;
   if (has('isActive') && input.isActive !== undefined) data.isActive = input.isActive;
   if (has('isDefault') && input.isDefault !== undefined) data.isDefault = input.isDefault;
+  if (has('manualSign') && input.manualSign !== undefined) data.manualSign = input.manualSign;
   if (has('sortOrder') && input.sortOrder !== undefined) data.sortOrder = input.sortOrder;
 
   if (Object.keys(data).length === 0 && !replaceUsers) {

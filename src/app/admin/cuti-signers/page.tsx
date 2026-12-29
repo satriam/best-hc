@@ -38,6 +38,7 @@ interface SignerFormState {
   userIds: string[];
   isDefault: boolean;
   isActive: boolean;
+  manualSign: boolean;
   sortOrder: string;
 }
 
@@ -66,6 +67,7 @@ const EMPTY_FORM: SignerFormState = {
   userIds: [],
   isDefault: false,
   isActive: true,
+  manualSign: false,
   sortOrder: '0',
 };
 
@@ -232,6 +234,7 @@ export default function CutiSignersPage() {
       userIds: signer.userIdList ?? (signer.users ?? []).map((user) => user.userId),
       isDefault: signer.isDefault,
       isActive: signer.isActive,
+      manualSign: !!signer.manualSign,
       sortOrder: String(signer.sortOrder ?? 0),
     });
     setFormError(null);
@@ -257,6 +260,7 @@ export default function CutiSignersPage() {
         userIds: form.userIds,
         isDefault: form.isDefault,
         isActive: form.isActive,
+        manualSign: form.manualSign,
         sortOrder: Number(form.sortOrder) || 0,
       };
 
@@ -844,6 +848,22 @@ export default function CutiSignersPage() {
                 <span className="font-semibold">Aktif</span>
                 <span className="block text-[10px] text-slate-500">
                   Nonaktif tidak dipakai pada cetak permohonan cuti.
+                </span>
+              </span>
+            </label>
+            <label className="flex items-start gap-2 text-xs text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={form.manualSign}
+                onChange={(event) =>
+                  setForm((current) => ({ ...current, manualSign: event.target.checked }))
+                }
+                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+              />
+              <span>
+                <span className="font-semibold">Tanda tangan manual</span>
+                <span className="block text-[10px] text-slate-500">
+                  Tidak setuju di web. Persetujuan berhenti di admin, formulir dicetak tanpa cap lalu ditandatangani langsung.
                 </span>
               </span>
             </label>

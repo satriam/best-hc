@@ -20,6 +20,7 @@ export const cutiSignerSchema = z.object({
     .default([]),
   isActive: z.boolean().optional().default(true),
   isDefault: z.boolean().optional().default(false),
+  manualSign: z.boolean().optional().default(false),
   sortOrder: z.number().int().min(0).optional().default(0),
 });
 
@@ -44,6 +45,7 @@ export const updateCutiSignerSchema = z
     userIds: z.array(z.string().uuid('ID user tidak valid')).max(50, 'Maksimal 50 user').optional(),
     isActive: z.boolean().optional(),
     isDefault: z.boolean().optional(),
+    manualSign: z.boolean().optional(),
     sortOrder: z.number().int().min(0).optional(),
   })
   .refine((value) => Object.keys(value).length > 0, {

@@ -5,7 +5,7 @@ import { Check, Clock, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 type Stage = 'ADMIN' | 'KNOWING' | 'APPROVER' | 'FINISHED';
-type Signer = { id: string; role: 'KNOWING' | 'APPROVER'; name: string; nip: string | null; position: string | null; accountUserId: string | null };
+type Signer = { id: string; role: 'KNOWING' | 'APPROVER'; name: string; nip: string | null; position: string | null; accountUserId: string | null; manualSign?: boolean };
 type Approval = { id: string; step: Stage; action: 'APPROVE' | 'REJECT'; actorName: string; note: string | null; createdAt: string };
 export type Tracking = {
   id: string;
@@ -51,8 +51,8 @@ export function LeaveTracking({ requestId, onLoaded }: {
   const steps = [
     { key: 'SUBMIT', title: 'Pengaju', who: data.user.name, time: data.createdAt, note: null as string | null },
     { key: 'ADMIN', title: 'Admin', who: entry('ADMIN')?.actorName ?? 'Admin satker' },
-    { key: 'KNOWING', title: 'Mengetahui', who: (data.knowingSigner ?? data.planned?.knowing)?.name ?? 'Belum ada di master' },
-    { key: 'APPROVER', title: 'Menyetujui', who: (data.approverSigner ?? data.planned?.approver)?.name ?? 'Belum ada di master' },
+    { key: 'KNOWING', title: 'Mengetahui', who: (k => k ? `${k.name}${k.manualSign ? ' (cetak manual)' : ''}` : 'Belum ada di master')(data.knowingSigner ?? data.planned?.knowing) },
+    { key: 'APPROVER', title: 'Menyetujui', who: (data.knowingSigner ?? data.planned?.knowing)?.manualSign ? 'Cetak manual' : (data.approverSigner ?? data.planned?.approver)?.name ?? 'Belum ada di master' },
   ].map(step => {
     if (step.key === 'SUBMIT') return { ...step, state: 'done' as const };
     const log = entry(step.key as Stage);
